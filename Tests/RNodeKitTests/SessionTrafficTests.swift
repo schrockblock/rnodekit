@@ -260,6 +260,21 @@ extension CBMBackedTests {
             await rig.session.disconnect()
         }
 
+        /// Stats belong to the DATA frame that follows them (spec §5.4), even an empty one that is not delivered:
+        /// they must not ride on the next real packet.
+        @Test func statsBeforeAnEmptyDataFrameAreCleared() async {
+            let raw = LockIsolated<[Data]>([])
+            let rig = await makeConnectedRig(wrap: { teeNotifications($0, into: raw) })
+            #expect(rig.info != nil)
+            let statsThenEmpty = Data([0xC0, 0x23, 0x5A, 0xC0, 0xC0, 0x24, 0x18, 0xC0, 0xC0, 0x00, 0xC0])
+            rig.device.injectRawBytes(statsThenEmpty)
+            rig.device.injectPacket(Self.sentinel, rssiByte: nil, snrByte: nil)
+            let packets = await packetsUntil(Self.sentinel, rig.events)
+            #expect(raw.value.contains(statsThenEmpty))   // precondition: the session was given the frames
+            #expect(packets == [.packet(Self.sentinel, rssi: nil, snr: nil)])
+            await rig.session.disconnect()
+        }
+
         @Test func oversizeFrameIsDropped() async {
             let raw = LockIsolated<[Data]>([])
             let rig = await makeConnectedRig(wrap: { teeNotifications($0, into: raw) })
@@ -328,36 +343,58 @@ extension CBMBackedTests {
             await rig.session.disconnect()
         }
 
-        /// ERROR_INITRADIO while connected: reported, the link ends retryably, and the session configures again.
+        /// ERROR_INITRADIO while connected: reported, the link ends retryably, is dropped, and configures again.
         @Test func initRadioErrorReconnects() async {
             let rig = await makeConnectedRig()
             #expect(rig.info != nil)
+            let mark = Mark(rig)
             rig.device.injectError(0x01)
             let (seen, matched) = await collect(rig.events) { $0.isReconnecting }
             #expect(matched)
             #expect(Array(seen.suffix(2)) == [.radioError(code: 1), .connection(.reconnecting(attempt: 1))])
-            let (_, configured) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured }
-            #expect(configured)
+            await expectLinkDroppedThenConfigured(rig, since: mark)
             await rig.session.disconnect()
         }
 
         @Test func txFailedErrorReconnects() async {
             let rig = await makeConnectedRig()
             #expect(rig.info != nil)
+            let mark = Mark(rig)
             rig.device.injectError(0x02)
             let (seen, matched) = await collect(rig.events) { $0.isReconnecting }
             #expect(matched)
             #expect(Array(seen.suffix(2)) == [.radioError(code: 2), .connection(.reconnecting(attempt: 1))])
+            await expectLinkDroppedThenConfigured(rig, since: mark)
             await rig.session.disconnect()
         }
 
+        /// The mock's RESET leaves BLE up (a real reboot usually drops it): the session drops it, then configures again.
         @Test func resetWhileConnectedReconnects() async {
             let rig = await makeConnectedRig()
             #expect(rig.info != nil)
+            let mark = Mark(rig)
             rig.device.injectReset()
             let (seen, matched) = await collect(rig.events) { $0.isReconnecting }
             #expect(matched)
             #expect(seen.last == .connection(.reconnecting(attempt: 1)))
+            await expectLinkDroppedThenConfigured(rig, since: mark)
+            await rig.session.disconnect()
+        }
+
+        /// RESET means a reboot only with its F8 marker (FW/Utilities.h:830-835).
+        @Test func resetWithoutItsMarkerIsIgnored() async {
+            let raw = LockIsolated<[Data]>([])
+            let rig = await makeConnectedRig(wrap: { teeNotifications($0, into: raw) })
+            #expect(rig.info != nil)
+            let unmarked = Data([0xC0, RNodeCommand.reset, 0x00, 0xC0])
+            rig.device.injectRawBytes(unmarked)
+            rig.device.injectPacket(Self.sentinel, rssiByte: nil, snrByte: nil)
+            let (seen, matched) = await collect(rig.events) { $0 == .packet(Self.sentinel, rssi: nil, snr: nil) }
+            #expect(matched)
+            #expect(raw.value.contains(unmarked))   // precondition: the session was given the frame
+            #expect(!seen.contains { $0.connectionState != nil })
+            #expect(await rig.session.connectionState == .connected)
+            #expect(rig.device.linkDrops == 0)
             await rig.session.disconnect()
         }
 
@@ -418,6 +455,31 @@ extension CBMBackedTests {
             rig.device.injectRawBytes(bytes)
             #expect(await sessionWaitUntil { await rig.session.partialFrameTimerArmed })
             #expect(await waitForSleep(clock))
+        }
+
+        /// Where the call log and the radio's drop count stood before an injection.
+        struct Mark {
+            let log: Int
+            let drops: Int
+            init(_ rig: ConnectedRig) {
+                log = rig.rig.log.value.count
+                drops = rig.device.linkDrops
+            }
+        }
+
+        /// After a link-ending frame: the session dropped the still-up BLE link (the radio saw it end, and the
+        /// session's `disconnect` came before its next `connect`), then configured again.
+        private func expectLinkDroppedThenConfigured(_ rig: ConnectedRig, since mark: Mark) async {
+            let (_, configured) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured }
+            #expect(configured)
+            // Read at `.configured`: the old link ended, once, before the new handshake finished.
+            #expect(rig.device.linkDrops == mark.drops + 1)
+            let calls = Array(rig.rig.log.value.dropFirst(mark.log))
+            let drop = calls.firstIndex(of: "disconnect")
+            let reconnect = calls.firstIndex(of: "connect")
+            #expect(drop != nil)
+            #expect(reconnect != nil)
+            if let drop, let reconnect { #expect(drop < reconnect) }
         }
 
         /// The `.packet` events up to and including the one carrying `last` (5 s real-time bound).

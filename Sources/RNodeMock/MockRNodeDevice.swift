@@ -145,6 +145,8 @@ public final class MockRNodeDevice: @unchecked Sendable {
     }
     /// Subscribe (enable-notify) attempts on TX, failed ones included.
     public var subscribeCount: Int { delegate.withState { $0.subscribeCount } }
+    /// Times the link ended as the radio sees it (CBM's spec `didDisconnect`), whichever side dropped it.
+    public var linkDrops: Int { delegate.withState { $0.linkDrops } }
     /// One-shot: the next successful subscribe drops the link this long afterwards (a post-pairing drop).
     public var disconnectAfterSubscribe: Duration? {
         get { delegate.withState { $0.disconnectAfterSubscribe } }
@@ -224,6 +226,7 @@ public final class MockRNodeDevice: @unchecked Sendable {
 
             var setNotifyErrors: [any Error] = []
             var subscribeCount = 0
+            var linkDrops = 0
             var disconnectAfterSubscribe: Duration?
             var disconnectAfterDetect = false
         }
@@ -327,7 +330,10 @@ public final class MockRNodeDevice: @unchecked Sendable {
         }
 
         func peripheral(_ peripheral: CBMPeripheralSpec, didDisconnect error: (any Error)?) {
-            withState { $0.decoder.discardPartialFrame() }
+            withState {
+                $0.linkDrops += 1
+                $0.decoder.discardPartialFrame()
+            }
         }
 
         private func handleWrite(_ characteristic: CBMCharacteristicMock, _ data: Data,

@@ -525,11 +525,13 @@ public actor RNodeSession {
         if offerToWaiter(frame) { return }
         switch frame.command {
         case RNodeCommand.data:
-            // An empty DATA frame is dropped (spec §5.1). Otherwise the held stats ride with it, then clear.
-            guard !frame.payload.isEmpty else { return }
-            emit(.packet(frame.payload, rssi: heldRSSI, snr: heldSNR))
+            // The held stats belong to this frame (spec §5.4) and clear with it, even when it is empty and dropped
+            // (spec §5.1), so they never ride on a later packet.
+            let (rssi, snr) = (heldRSSI, heldSNR)
             heldRSSI = nil
             heldSNR = nil
+            guard !frame.payload.isEmpty else { return }
+            emit(.packet(frame.payload, rssi: rssi, snr: snr))
         case RNodeCommand.statRSSI:
             if let byte = frame.payload.first { heldRSSI = Int(byte) - Self.rssiOffset }
         case RNodeCommand.statSNR:
@@ -618,10 +620,18 @@ public actor RNodeSession {
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             if droppingLink {
-                try? await self?.central.disconnect(radio)
+                await self?.dropLinkForRetry(radio: radio, epoch: myEpoch)
             }
             await self?.reconnectLoop(radio: radio, config: config, epoch: myEpoch)
         }
+    }
+
+    /// Disconnects the still-up link before a retry, unless `connect`/`disconnect` has superseded it (bumping
+    /// the epoch, which also cancels this task): a stale task must never disconnect a newer link. Awaited before
+    /// the first attempt subscribes to `central.events()`, so its didDisconnect can't reach the new link's watch.
+    func dropLinkForRetry(radio: UUID, epoch myEpoch: UInt64) async {
+        guard myEpoch == epoch, !Task.isCancelled else { return }
+        try? await central.disconnect(radio)
     }
 
     /// Capped exponential backoff (1 s, 2 s, 4 s, 8 s, 16 s, then 30 s forever) on the injected clock, until an
