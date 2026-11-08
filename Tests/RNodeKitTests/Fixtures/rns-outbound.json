@@ -1,0 +1,192 @@
+{
+  "data": [
+    {
+      "frame": "c000dbdcc0",
+      "packet": "c0",
+      "size": 1
+    },
+    {
+      "frame": "c000dbdc121f2c39dbdc53dbdd6d7adbdc94a1aedbdddbdcd5e2effcdbdcdbdd23303ddbdc5764dbdd7edbdc98a5b2bfdbdcd9e6f300dbdc1adbdd3441dbdc5b6875dbdddbdc9ca9b6c3dbdcdbddeaf704dbdc1e2bdbdd45dbdc5f6c7986dbdca0adbac7dbdce1dbddfb08dbdc222f3cdbdddbdc63707d8adbdcdbddb1becbdbdce5f2dbdd0cdbdc2633404ddbdc6774818edbdca8dbddc2cfdbdce9f603dbdddbdc2a374451dbdcdbdd788592dbdcacb9dbddd3dbdcedfa0714dbdc2e3b4855dbdc6fdbdd8996dbdcb0bdcadbdddbdcf1fe0b18dbdcdbdd3f4c59dbdc7380dbdd9adbdcb4c1cedbdddbdcf5020f1cdbdc36dbdd505ddbdc778491dbdddbdcb8c5d2dfdbdcdbdd061320dbdc3a47dbdd61dbdc7b8895a2dbdcbcc9d6e3dbdcfddbdd1724dbdc3e4b58dbdddbdc7f8c99a6dbdcdbddcddae7dbdc010edbdd28dbdc424f5c69dbdc83909daadbdcc4dbdddec0",
+      "packet": "c0121f2c39c053db6d7ac094a1aedbc0d5e2effcc0db23303dc05764db7ec098a5b2bfc0d9e6f300c01adb3441c05b6875dbc09ca9b6c3c0dbeaf704c01e2bdb45c05f6c7986c0a0adbac7c0e1dbfb08c0222f3cdbc063707d8ac0dbb1becbc0e5f2db0cc02633404dc06774818ec0a8dbc2cfc0e9f603dbc02a374451c0db788592c0acb9dbd3c0edfa0714c02e3b4855c06fdb8996c0b0bdcadbc0f1fe0b18c0db3f4c59c07380db9ac0b4c1cedbc0f5020f1cc036db505dc0778491dbc0b8c5d2dfc0db061320c03a47db61c07b8895a2c0bcc9d6e3c0fddb1724c03e4b58dbc07f8c99a6c0dbcddae7c0010edb28c0424f5c69c083909daac0c4dbde",
+      "size": 254
+    },
+    {
+      "frame": "c000dbdc121f2c39dbdc53dbdd6d7adbdc94a1aedbdddbdcd5e2effcdbdcdbdd23303ddbdc5764dbdd7edbdc98a5b2bfdbdcd9e6f300dbdc1adbdd3441dbdc5b6875dbdddbdc9ca9b6c3dbdcdbddeaf704dbdc1e2bdbdd45dbdc5f6c7986dbdca0adbac7dbdce1dbddfb08dbdc222f3cdbdddbdc63707d8adbdcdbddb1becbdbdce5f2dbdd0cdbdc2633404ddbdc6774818edbdca8dbddc2cfdbdce9f603dbdddbdc2a374451dbdcdbdd788592dbdcacb9dbddd3dbdcedfa0714dbdc2e3b4855dbdc6fdbdd8996dbdcb0bdcadbdddbdcf1fe0b18dbdcdbdd3f4c59dbdc7380dbdd9adbdcb4c1cedbdddbdcf5020f1cdbdc36dbdd505ddbdc778491dbdddbdcb8c5d2dfdbdcdbdd061320dbdc3a47dbdd61dbdc7b8895a2dbdcbcc9d6e3dbdcfddbdd1724dbdc3e4b58dbdddbdc7f8c99a6dbdcdbddcddae7dbdc010edbdd28dbdc424f5c69dbdc83909daadbdcc4dbdddeebc0",
+      "packet": "c0121f2c39c053db6d7ac094a1aedbc0d5e2effcc0db23303dc05764db7ec098a5b2bfc0d9e6f300c01adb3441c05b6875dbc09ca9b6c3c0dbeaf704c01e2bdb45c05f6c7986c0a0adbac7c0e1dbfb08c0222f3cdbc063707d8ac0dbb1becbc0e5f2db0cc02633404dc06774818ec0a8dbc2cfc0e9f603dbc02a374451c0db788592c0acb9dbd3c0edfa0714c02e3b4855c06fdb8996c0b0bdcadbc0f1fe0b18c0db3f4c59c07380db9ac0b4c1cedbc0f5020f1cc036db505dc0778491dbc0b8c5d2dfc0db061320c03a47db61c07b8895a2c0bcc9d6e3c0fddb1724c03e4b58dbc07f8c99a6c0dbcddae7c0010edb28c0424f5c69c083909daac0c4dbdeeb",
+      "size": 255
+    },
+    {
+      "frame": "c000dbdc121f2c39dbdc53dbdd6d7adbdc94a1aedbdddbdcd5e2effcdbdcdbdd23303ddbdc5764dbdd7edbdc98a5b2bfdbdcd9e6f300dbdc1adbdd3441dbdc5b6875dbdddbdc9ca9b6c3dbdcdbddeaf704dbdc1e2bdbdd45dbdc5f6c7986dbdca0adbac7dbdce1dbddfb08dbdc222f3cdbdddbdc63707d8adbdcdbddb1becbdbdce5f2dbdd0cdbdc2633404ddbdc6774818edbdca8dbddc2cfdbdce9f603dbdddbdc2a374451dbdcdbdd788592dbdcacb9dbddd3dbdcedfa0714dbdc2e3b4855dbdc6fdbdd8996dbdcb0bdcadbdddbdcf1fe0b18dbdcdbdd3f4c59dbdc7380dbdd9adbdcb4c1cedbdddbdcf5020f1cdbdc36dbdd505ddbdc778491dbdddbdcb8c5d2dfdbdcdbdd061320dbdc3a47dbdd61dbdc7b8895a2dbdcbcc9d6e3dbdcfddbdd1724dbdc3e4b58dbdddbdc7f8c99a6dbdcdbddcddae7dbdc010edbdd28dbdc424f5c69dbdc83909daadbdcc4dbdddeebdbdc05121fdbdddbdc4653606ddbdcdbdd94a1aedbdcc8d5dbddefdbdc09162330dbdc4a576471dbdc8bdbdda5b2dbdcccd9e6dbdddbdc0d1a2734dbdcdbdd5b6875dbdc8f9cdbddb6dbdcd0ddeaf7dbdc111e2b38dbdc52dbdd6c79dbdc93a0addbdddbdcd4e1eefbdbdcdbdd222f3cdbdc5663dbdd7ddbdc97a4b1bedbdcd8e5f2ffdbdc19dbdd3340dbdc5a6774dbdddbdc9ba8b5c2dbdcdbdde9f603dbdc1d2adbdd44dbdc5e6b7885dbdc9facb9c6dbdce0dbddfa07dbdc212e3bdbdddbdc626f7c89dbdcdbddb0bdcadbdce4f1dbdd0bdbdc25323f4cdbdc6673808ddbdca7dbddc1cedbdce8f502dbdddbdc29364350dbdcdbdd778491dbdcabb8dbddd2dbdcecf90613dbdc2d3a4754dbdc6edbdd8895dbdcafbcc9dbdddbdcf0fd0a17dbdcdbdd3e4b58dbdc727fdbdd99dbdcb3dbdccddadbdcf4010e1bdbdc35dbdd4f5cc0",
+      "packet": "c0121f2c39c053db6d7ac094a1aedbc0d5e2effcc0db23303dc05764db7ec098a5b2bfc0d9e6f300c01adb3441c05b6875dbc09ca9b6c3c0dbeaf704c01e2bdb45c05f6c7986c0a0adbac7c0e1dbfb08c0222f3cdbc063707d8ac0dbb1becbc0e5f2db0cc02633404dc06774818ec0a8dbc2cfc0e9f603dbc02a374451c0db788592c0acb9dbd3c0edfa0714c02e3b4855c06fdb8996c0b0bdcadbc0f1fe0b18c0db3f4c59c07380db9ac0b4c1cedbc0f5020f1cc036db505dc0778491dbc0b8c5d2dfc0db061320c03a47db61c07b8895a2c0bcc9d6e3c0fddb1724c03e4b58dbc07f8c99a6c0dbcddae7c0010edb28c0424f5c69c083909daac0c4dbdeebc005121fdbc04653606dc0db94a1aec0c8d5dbefc009162330c04a576471c08bdba5b2c0ccd9e6dbc00d1a2734c0db5b6875c08f9cdbb6c0d0ddeaf7c0111e2b38c052db6c79c093a0addbc0d4e1eefbc0db222f3cc05663db7dc097a4b1bec0d8e5f2ffc019db3340c05a6774dbc09ba8b5c2c0dbe9f603c01d2adb44c05e6b7885c09facb9c6c0e0dbfa07c0212e3bdbc0626f7c89c0dbb0bdcac0e4f1db0bc025323f4cc06673808dc0a7dbc1cec0e8f502dbc029364350c0db778491c0abb8dbd2c0ecf90613c02d3a4754c06edb8895c0afbcc9dbc0f0fd0a17c0db3e4b58c0727fdb99c0b3c0cddac0f4010e1bc035db4f5c",
+      "size": 500
+    },
+    {
+      "frame": "c000dbdc121f2c39dbdc53dbdd6d7adbdc94a1aedbdddbdcd5e2effcdbdcdbdd23303ddbdc5764dbdd7edbdc98a5b2bfdbdcd9e6f300dbdc1adbdd3441dbdc5b6875dbdddbdc9ca9b6c3dbdcdbddeaf704dbdc1e2bdbdd45dbdc5f6c7986dbdca0adbac7dbdce1dbddfb08dbdc222f3cdbdddbdc63707d8adbdcdbddb1becbdbdce5f2dbdd0cdbdc2633404ddbdc6774818edbdca8dbddc2cfdbdce9f603dbdddbdc2a374451dbdcdbdd788592dbdcacb9dbddd3dbdcedfa0714dbdc2e3b4855dbdc6fdbdd8996dbdcb0bdcadbdddbdcf1fe0b18dbdcdbdd3f4c59dbdc7380dbdd9adbdcb4c1cedbdddbdcf5020f1cdbdc36dbdd505ddbdc778491dbdddbdcb8c5d2dfdbdcdbdd061320dbdc3a47dbdd61dbdc7b8895a2dbdcbcc9d6e3dbdcfddbdd1724dbdc3e4b58dbdddbdc7f8c99a6dbdcdbddcddae7dbdc010edbdd28dbdc424f5c69dbdc83909daadbdcc4dbdddeebdbdc05121fdbdddbdc4653606ddbdcdbdd94a1aedbdcc8d5dbddefdbdc09162330dbdc4a576471dbdc8bdbdda5b2dbdcccd9e6dbdddbdc0d1a2734dbdcdbdd5b6875dbdc8f9cdbddb6dbdcd0ddeaf7dbdc111e2b38dbdc52dbdd6c79dbdc93a0addbdddbdcd4e1eefbdbdcdbdd222f3cdbdc5663dbdd7ddbdc97a4b1bedbdcd8e5f2ffdbdc19dbdd3340dbdc5a6774dbdddbdc9ba8b5c2dbdcdbdde9f603dbdc1d2adbdd44dbdc5e6b7885dbdc9facb9c6dbdce0dbddfa07dbdc212e3bdbdddbdc626f7c89dbdcdbddb0bdcadbdce4f1dbdd0bdbdc25323f4cdbdc6673808ddbdca7dbddc1cedbdce8f502dbdddbdc29364350dbdcdbdd778491dbdcabb8dbddd2dbdcecf90613dbdc2d3a4754dbdc6edbdd8895dbdcafbcc9dbdddbdcf0fd0a17dbdcdbdd3e4b58dbdc727fdbdd99dbdcb3dbdccddadbdcf4010e1bdbdc35dbdd4f5cdbdc768390dbdddbdcb7c4c0",
+      "packet": "c0121f2c39c053db6d7ac094a1aedbc0d5e2effcc0db23303dc05764db7ec098a5b2bfc0d9e6f300c01adb3441c05b6875dbc09ca9b6c3c0dbeaf704c01e2bdb45c05f6c7986c0a0adbac7c0e1dbfb08c0222f3cdbc063707d8ac0dbb1becbc0e5f2db0cc02633404dc06774818ec0a8dbc2cfc0e9f603dbc02a374451c0db788592c0acb9dbd3c0edfa0714c02e3b4855c06fdb8996c0b0bdcadbc0f1fe0b18c0db3f4c59c07380db9ac0b4c1cedbc0f5020f1cc036db505dc0778491dbc0b8c5d2dfc0db061320c03a47db61c07b8895a2c0bcc9d6e3c0fddb1724c03e4b58dbc07f8c99a6c0dbcddae7c0010edb28c0424f5c69c083909daac0c4dbdeebc005121fdbc04653606dc0db94a1aec0c8d5dbefc009162330c04a576471c08bdba5b2c0ccd9e6dbc00d1a2734c0db5b6875c08f9cdbb6c0d0ddeaf7c0111e2b38c052db6c79c093a0addbc0d4e1eefbc0db222f3cc05663db7dc097a4b1bec0d8e5f2ffc019db3340c05a6774dbc09ba8b5c2c0dbe9f603c01d2adb44c05e6b7885c09facb9c6c0e0dbfa07c0212e3bdbc0626f7c89c0dbb0bdcac0e4f1db0bc025323f4cc06673808dc0a7dbc1cec0e8f502dbc029364350c0db778491c0abb8dbd2c0ecf90613c02d3a4754c06edb8895c0afbcc9dbc0f0fd0a17c0db3e4b58c0727fdb99c0b3c0cddac0f4010e1bc035db4f5cc0768390dbc0b7c4",
+      "size": 508
+    }
+  ],
+  "detect": "c00873c05000c04800c04900c0",
+  "escape": [
+    {
+      "input": "",
+      "output": ""
+    },
+    {
+      "input": "c0",
+      "output": "dbdc"
+    },
+    {
+      "input": "db",
+      "output": "dbdd"
+    },
+    {
+      "input": "dbc0",
+      "output": "dbdddbdc"
+    },
+    {
+      "input": "c0dbc0db",
+      "output": "dbdcdbdddbdcdbdd"
+    },
+    {
+      "input": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "output": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfdbdcc1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdddcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+    }
+  ],
+  "leave": "c00affc0",
+  "rns_version": "1.4.2",
+  "setBandwidth": [
+    {
+      "frame": "c00200001e78c0",
+      "hz": 7800
+    },
+    {
+      "frame": "c0020000f424c0",
+      "hz": 62500
+    },
+    {
+      "frame": "c0020001e848c0",
+      "hz": 125000
+    },
+    {
+      "frame": "c0020018cba8c0",
+      "hz": 1625000
+    }
+  ],
+  "setCodingRate": [
+    {
+      "frame": "c00505c0",
+      "value": 5
+    },
+    {
+      "frame": "c00506c0",
+      "value": 6
+    },
+    {
+      "frame": "c00507c0",
+      "value": 7
+    },
+    {
+      "frame": "c00508c0",
+      "value": 8
+    }
+  ],
+  "setFrequency": [
+    {
+      "frame": "c001082a7440c0",
+      "hz": 137000000
+    },
+    {
+      "frame": "c00119dae198c0",
+      "hz": 433775000
+    },
+    {
+      "frame": "c00133be27a0c0",
+      "hz": 868100000
+    },
+    {
+      "frame": "c0013689cadbdcc0",
+      "hz": 915000000
+    },
+    {
+      "frame": "c001b2d05e00c0",
+      "hz": 3000000000
+    },
+    {
+      "frame": "c001dbdcdbdd0001c0",
+      "hz": 3235577857
+    }
+  ],
+  "setRadioState": [
+    {
+      "frame": "c00601c0",
+      "value": 1
+    },
+    {
+      "frame": "c00600c0",
+      "value": 0
+    }
+  ],
+  "setSpreadingFactor": [
+    {
+      "frame": "c00405c0",
+      "value": 5
+    },
+    {
+      "frame": "c00406c0",
+      "value": 6
+    },
+    {
+      "frame": "c00407c0",
+      "value": 7
+    },
+    {
+      "frame": "c00408c0",
+      "value": 8
+    },
+    {
+      "frame": "c00409c0",
+      "value": 9
+    },
+    {
+      "frame": "c0040ac0",
+      "value": 10
+    },
+    {
+      "frame": "c0040bc0",
+      "value": 11
+    },
+    {
+      "frame": "c0040cc0",
+      "value": 12
+    }
+  ],
+  "setTXPower": [
+    {
+      "frame": "c00300c0",
+      "value": 0
+    },
+    {
+      "frame": "c00311c0",
+      "value": 17
+    },
+    {
+      "frame": "c00316c0",
+      "value": 22
+    },
+    {
+      "frame": "c00325c0",
+      "value": 37
+    },
+    {
+      "frame": "c003c0c0",
+      "value": 192
+    },
+    {
+      "frame": "c003dbc0",
+      "value": 219
+    }
+  ],
+  "sha256": "8790aa33892ebfab033ebde77bc3541558ecce544feaf98935c9587a4811a20b",
+  "source": "RNS/Interfaces/RNodeInterface.py"
+}
