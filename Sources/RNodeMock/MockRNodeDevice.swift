@@ -66,7 +66,9 @@ public final class MockRNodeDevice: @unchecked Sendable {
     /// `radio_online` (FW/Config.h:139).
     public var radioOnline: Bool { delegate.withState { $0.radioOnline } }
 
-    /// Added to a set frequency, as if the modem tuned elsewhere (`getFrequency()`, FW/Utilities.h:1426-1437).
+    /// Added to a set frequency, as if the modem tuned elsewhere. A test lever: it applies whether or not the radio
+    /// is on, while real firmware reads the modem's frequency back only `if (radio_online)` (`getFrequency()`,
+    /// FW/Utilities.h:1426-1437), so a real radio set while off echoes the exact request.
     public var frequencyOffsetHz: Int32 {
         get { delegate.withState { $0.frequencyOffsetHz } }
         set { delegate.withState { $0.frequencyOffsetHz = newValue } }
@@ -234,11 +236,23 @@ public final class MockRNodeDevice: @unchecked Sendable {
         let identity: Identity
         private let lock = NSLock()
         private var state = State()
-        var txCharacteristic: CBMCharacteristicMock?
-        weak var spec: CBMPeripheralSpec?
+        private var storedTX: CBMCharacteristicMock?
+        private weak var storedSpec: CBMPeripheralSpec?
 
         init(identity: Identity) {
             self.identity = identity
+        }
+
+        /// Set by `makeSpec`; read from CBM's queue and from test threads, so both go through the lock.
+        var txCharacteristic: CBMCharacteristicMock? {
+            get { lock.lock(); defer { lock.unlock() }; return storedTX }
+            set { lock.lock(); defer { lock.unlock() }; storedTX = newValue }
+        }
+
+        /// Weak: the spec holds this delegate.
+        var spec: CBMPeripheralSpec? {
+            get { lock.lock(); defer { lock.unlock() }; return storedSpec }
+            set { lock.lock(); defer { lock.unlock() }; storedSpec = newValue }
         }
 
         /// Explicit lock/unlock: `NSLock.withLock` is macOS 14+, and this package's floor is macOS 13.
@@ -248,9 +262,14 @@ public final class MockRNodeDevice: @unchecked Sendable {
             return body(&state)
         }
 
-        /// Called outside the lock: CBM may call back into the delegate.
+        /// Called outside the lock: CBM may call back into the delegate. Traffic sent before `makeSpec`, or after
+        /// the spec is gone, is a test bug: it traps with a reason rather than letting the test time out.
         func notify(_ bytes: Data) {
-            guard !bytes.isEmpty, let tx = txCharacteristic, let spec else { return }
+            guard !bytes.isEmpty else { return }
+            guard let tx = txCharacteristic, let spec else {
+                preconditionFailure("MockRNodeDevice: \(bytes.count) bytes to notify but no spec; call makeSpec(identifier:) "
+                                    + "and keep the simulation alive while injecting")
+            }
             let chunk = max(1, withState { $0.notificationChunk })
             var start = bytes.startIndex
             while start < bytes.endIndex {
@@ -330,17 +349,10 @@ public final class MockRNodeDevice: @unchecked Sendable {
             withState { state in
                 state.receivedWrites.append(write)
                 var outcome = Outcome()
-                for byte in write {
-                    for frame in state.decoder.feed(Data([byte])) {
-                        state.receivedFrames.append(frame)
-                        // The FEND that ends a non-DATA frame also opens the next one (:785-788); only DATA's
-                        // closing FEND leaves the frame (:766-767). RNS's detect query relies on this
-                        // (`C0 08 73 C0 50 00 C0 ...`), and KISSDecoder wants an opening FEND of its own, so it
-                        // gets one here.
-                        if frame.command != RNodeCommand.data { _ = state.decoder.feed(Data([KISS.fend])) }
-                        if state.silentCommands.contains(frame.command) { continue }
-                        handle(frame, state: &state, outcome: &outcome)
-                    }
+                for frame in state.decoder.feed(write) {
+                    state.receivedFrames.append(frame)
+                    if state.silentCommands.contains(frame.command) { continue }
+                    handle(frame, state: &state, outcome: &outcome)
                 }
                 return outcome
             }

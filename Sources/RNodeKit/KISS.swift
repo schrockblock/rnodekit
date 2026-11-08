@@ -51,8 +51,10 @@ public struct KISSFrame: Equatable, Sendable {
     }
 }
 
-/// Streaming KISS decoder. It follows RNS's receive loop (PY:761-784) with two deliberate differences (spec §5.1):
-/// every command's payload is unescaped and returned, and a payload over `maxPayload` is dropped whole.
+/// Streaming KISS decoder. It follows RNS's receive loop (PY:761-784), shared FENDs included: the FEND that closes
+/// a non-DATA frame also opens the next one, while after a DATA frame bytes up to the next FEND are noise.
+/// Two deliberate differences (spec §5.1): every command's payload is unescaped and returned, and a payload over
+/// `maxPayload` is dropped whole.
 /// The decoder has no clock; the session discards a stale partial frame with `discardPartialFrame()`.
 public struct KISSDecoder: Sendable {
     public static let maxPayload = 508
@@ -85,7 +87,11 @@ public struct KISSDecoder: Sendable {
                     } else {
                         frames.append(KISSFrame(command: command, payload: payload))
                     }
+                    // The FEND that closes a non-DATA frame also opens the next one; only DATA's closing FEND
+                    // leaves the frame (PY:761-770, FW/RNode_Firmware.ino:766-788).
+                    let reopen = command != RNodeCommand.data
                     reset()
+                    inFrame = reopen
                 } else {
                     // Leading FEND, or a FEND straight after a FEND: (re)start a frame.
                     reset()

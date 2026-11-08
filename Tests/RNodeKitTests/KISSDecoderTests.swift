@@ -125,6 +125,42 @@ import Testing
         #expect(!decoder.hasPartialFrame)
     }
 
+    /// RNS's detect query shares FENDs between frames (PY:491-492); RNS and firmware both parse all four.
+    @Test func sharedFENDsDecodeEveryFrameOfTheDetectQuery() {
+        var decoder = KISSDecoder()
+        #expect(decoder.feed(hex("C0 08 73 C0 50 00 C0 48 00 C0 49 00 C0")) == [
+            KISSFrame(command: 0x08, payload: hex("73")),
+            KISSFrame(command: 0x50, payload: hex("00")),
+            KISSFrame(command: 0x48, payload: hex("00")),
+            KISSFrame(command: 0x49, payload: hex("00")),
+        ])
+    }
+
+    /// Only a DATA frame's closing FEND leaves the frame (PY:761-765): bytes up to the next FEND are noise.
+    @Test func noiseAfterADataFramesClosingFENDIsIgnored() {
+        var decoder = KISSDecoder()
+        #expect(decoder.feed(hex("C0 00 41 C0 06 01 C0 23 5A C0")) == [
+            KISSFrame(command: 0x00, payload: hex("41")),
+            KISSFrame(command: 0x23, payload: hex("5A")),
+        ])
+    }
+
+    @Test func the508LimitIsCountedAfterUnescaping() {
+        var decoder = KISSDecoder()
+        let fits = decoder.feed(KISS.frame(command: 0x00, payload: Data(repeating: 0xC0, count: 508)))
+        #expect(fits.map(\.payload) == [Data(repeating: 0xC0, count: 508)])
+        #expect(decoder.feed(KISS.frame(command: 0x00, payload: Data(repeating: 0xC0, count: 509))) == [])
+        #expect(decoder.oversizeDropped == 1)
+    }
+
+    @Test func hasPartialFrameIsFalseAfterABareFENDAndTrueMidOversize() {
+        var decoder = KISSDecoder()
+        _ = decoder.feed(hex("C0"))
+        #expect(!decoder.hasPartialFrame)
+        _ = decoder.feed(hex("00") + Data(repeating: 0x41, count: 509))
+        #expect(decoder.hasPartialFrame)
+    }
+
     @Test func emptyDataFrameIsReturned() {
         var decoder = KISSDecoder()
         #expect(decoder.feed(hex("C0 00 C0")) == [KISSFrame(command: 0x00, payload: Data())])

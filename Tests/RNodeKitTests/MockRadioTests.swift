@@ -100,6 +100,13 @@ private enum ParsedReplies {
         #expect(row["consumed"] as? Int == MockRNodeDevice.errorBytes(0x02).count - 1)
     }
 
+    /// Injecting before `makeSpec` is a test bug; the mock traps instead of dropping the bytes.
+    @Test func mockInjectingWithoutASpecTraps() async {
+        await #expect(processExitsWith: .failure) {
+            MockRNodeDevice().injectError(0x01)
+        }
+    }
+
     @Test func committedRepliesAreWhatTheMockEmitsToday() throws {
         #expect(try MockReplies.load() == MockReplies.current(), "regenerate: emitter, then generator")
     }
