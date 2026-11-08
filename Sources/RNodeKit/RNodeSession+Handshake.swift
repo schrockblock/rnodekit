@@ -44,9 +44,8 @@ extension RNodeSession {
 
     // MARK: - Attempt
 
-    func attemptConnect(radio: UUID, config: RNodeRadioConfig?, epoch myEpoch: UInt64, attempt: UInt64) async throws {
+    func attemptConnect(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64, attempt: UInt64) async throws {
         try check(myEpoch, attempt: attempt)
-        guard let config else { throw TerminalFailure(reason: "no configuration") }
         // connect() already emitted it for its first attempt; reconnect attempts emit it here.
         if connectionState != .connecting { setState(.connecting) }
         try await waitForPoweredOn(epoch: myEpoch, attempt: attempt)
@@ -98,9 +97,11 @@ extension RNodeSession {
             info = try await handshake(radio: radio, name: name, config: config, epoch: myEpoch, attempt: attempt)
             try check(myEpoch, attempt: attempt)
         } catch let rejected as ConfigurationRejected {
-            // Terminal: the handshake timer must not turn the rejection into a retry while LEAVE is written.
+            // Terminal from here on, however the attempt ends: the handshake timer must not fire, and a drop or
+            // power-off while radio-off and LEAVE are written is mapped to the rejection by `runAttempt`.
             cancelHandshakeTimeout(timer)
             try check(myEpoch, attempt: attempt)
+            rejectingAttempt = attempt
             emit(.configurationRejected(rejected.mismatches))
             if rejected.turnRadioOff {
                 await writeBestEffort(RNodeCommand.setRadioState(on: false), radio: radio)
@@ -111,11 +112,9 @@ extension RNodeSession {
             throw TerminalFailure(reason: Self.configurationRejectedReason)
         }
         logger.notice("attempt \(attempt): configured")
-        configuringInfo = nil
-        radioInfo = info
         setState(.connected)
         emit(.configured(info))
-        startDisconnectWatch(radio: radio, epoch: myEpoch, events: linkEvents)
+        startDisconnectWatch(radio: radio, config: config, epoch: myEpoch, events: linkEvents)
     }
 
     /// Spec §5.3: acknowledged writes whenever RX allows them (ESP32 builds advertise `.write` only);
@@ -164,7 +163,6 @@ extension RNodeSession {
             name: name, firmwareMajor: major, firmwareMinor: minor, platform: platform, mcu: handshakeMCU,
             reported: RNodeRadioConfig(frequencyHz: frequency, bandwidthHz: bandwidth, txPowerDBm: txPower,
                                        spreadingFactor: spreadingFactor, codingRate: codingRate))
-        configuringInfo = info
 
         // 5. Radio on: the FIRST echo decides; the firmware's second one is ignored (FW/RNode_Firmware.ino:929-930).
         let state = try await exchange(RNodeCommand.setRadioState(on: true), radio: radio,
@@ -275,7 +273,6 @@ extension RNodeSession {
             await session.replyTimedOut(id)
         }
         waiter = current
-        armedReplyTimer = current.step
     }
 
     /// Ends the step with whatever arrived; the caller records the rest as missing.
@@ -299,7 +296,6 @@ extension RNodeSession {
     func finishWaiter(_ result: Result<[UInt8: KISSFrame], any Error>) {
         guard let current = waiter else { return }
         waiter = nil
-        armedReplyTimer = nil
         current.timer?.cancel()
         current.continuation.resume(with: result)
     }

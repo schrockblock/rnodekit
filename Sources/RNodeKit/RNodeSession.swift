@@ -32,8 +32,6 @@ public actor RNodeSession {
     /// BLE for the current one.
     var epoch: UInt64 = 0
     var radioID: UUID?
-    /// Written at every handshake, reconnects included.
-    var config: RNodeRadioConfig?
     var attemptTask: Task<Void, any Error>?
     /// The attempt `runAttempt` is waiting on. Its outcome is SESSION-owned: the attempt task, the handshake
     /// timeout, the adapter leaving `.poweredOn`, the notification stream ending, or teardown, whichever comes
@@ -70,18 +68,18 @@ public actor RNodeSession {
     var waiter: ReplyWaiter?
     var waiterSeq: UInt64 = 0
     /// Tests only: the step whose reply timer is armed. Its deadline is already fixed on the clock.
-    var armedReplyTimer: UInt8?
+    var armedReplyTimer: UInt8? { waiter?.timer != nil ? waiter?.step : nil }
     /// The running handshake timer; a timer that was cancelled (or replaced) as it fired does nothing.
     var handshakeTimerSeq: UInt64 = 0
     var activeHandshakeTimer: UInt64?
+    var handshakeTimerTask: Task<Void, Never>?
     /// Tests only: the handshake timer's deadline is fixed on the clock.
     var handshakeTimerArmed: Bool { activeHandshakeTimer != nil }
     /// MCU, recorded whenever it arrives during an attempt (spec §5.2 step 1).
     var handshakeMCU: UInt8?
-    /// The validated radio, from validation until the attempt ends.
-    var configuringInfo: RNodeRadioInfo?
-    /// The last completed handshake's radio.
-    var radioInfo: RNodeRadioInfo?
+    /// The attempt that has rejected the configuration. However it ends from then on (a drop or power-off while
+    /// radio-off and LEAVE are written included), it ends terminal: a rejection never turns into a retry.
+    var rejectingAttempt: UInt64?
 
     public init(central: BluetoothCentralClient, clock: any Clock<Duration> = ContinuousClock()) {
         self.central = central
@@ -112,8 +110,7 @@ public actor RNodeSession {
         await tearDownLink()
         guard myEpoch == epoch else { return }
         radioID = radio
-        self.config = config
-        let outcome = await runAttempt(radio: radio, epoch: myEpoch)
+        let outcome = await runAttempt(radio: radio, config: config, epoch: myEpoch)
         guard myEpoch == epoch else { return }
         switch outcome {
         case .connected, .superseded:
@@ -124,7 +121,7 @@ public actor RNodeSession {
             setState(.disconnected(reason: reason))
         case .retryable(let reason):
             logger.error("connect attempt failed: \(reason, privacy: .public)")
-            scheduleReconnect(radio: radio, epoch: myEpoch)
+            scheduleReconnect(radio: radio, config: config, epoch: myEpoch)
         }
     }
 
@@ -170,8 +167,8 @@ public actor RNodeSession {
         stopNotificationLoop()
         resetSlot()
         finishWaiter(.failure(RNodeSessionError.notConnected))
+        cancelHandshakeTimeout()
         linkSubscribed = false
-        configuringInfo = nil
     }
 
     enum AttemptOutcome {
@@ -192,11 +189,11 @@ public actor RNodeSession {
 
     /// Runs one attempt in its own task, so `disconnect()` can cancel the parts that do honor cancellation (the
     /// powered-on wait), and waits on the session-owned outcome rather than on the task itself.
-    func runAttempt(radio: UUID, epoch myEpoch: UInt64) async -> AttemptOutcome {
+    func runAttempt(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) async -> AttemptOutcome {
         attemptSeq &+= 1
         let id = attemptSeq
         currentAttempt = id
-        let config = self.config
+        rejectingAttempt = nil
         let task = Task { try await self.attemptConnect(radio: radio, config: config, epoch: myEpoch, attempt: id) }
         attemptTask = task
         let powerWatch = startAttemptPowerWatch(attempt: id)
@@ -219,6 +216,7 @@ public actor RNodeSession {
             resetLink()
             try? await central.disconnect(radio)
             guard myEpoch == epoch else { return .superseded }
+            if rejectingAttempt == id { return .terminal(Self.configurationRejectedReason) }
             if let terminal = error as? TerminalFailure { return .terminal(terminal.reason) }
             return .retryable(String(describing: error))
         }
@@ -238,6 +236,7 @@ public actor RNodeSession {
         attemptOutcome = nil
         currentAttempt = 0
         attemptTask?.cancel()
+        cancelHandshakeTimeout()
         outcome.resume(returning: .failure(error))
     }
 
@@ -455,16 +454,17 @@ public actor RNodeSession {
 
     /// FCB's `events()` is process-global: only THIS radio's didDisconnect counts. A non-poweredOn state counts
     /// too: iOS sends no didDisconnect on power-off.
-    func startDisconnectWatch(radio: UUID, epoch myEpoch: UInt64, events: AsyncStream<CentralEvent>) {
+    func startDisconnectWatch(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64,
+                              events: AsyncStream<CentralEvent>) {
         disconnectWatchTask?.cancel()
         disconnectWatchTask = Task { [weak self] in
             for await event in events {
                 switch event {
                 case .didDisconnect(let peripheral, _) where peripheral.id == radio:
-                    await self?.handleLinkLost(radio: radio, epoch: myEpoch)
+                    await self?.handleLinkLost(radio: radio, config: config, epoch: myEpoch)
                     return
                 case .didUpdateState(let state) where state != .poweredOn:
-                    await self?.handleLinkLost(radio: radio, epoch: myEpoch)
+                    await self?.handleLinkLost(radio: radio, config: config, epoch: myEpoch)
                     return
                 default:
                     continue
@@ -475,26 +475,26 @@ public actor RNodeSession {
 
     /// The configured link is gone. Its notification loop and write slot belong to it: a power-off fails no FCB
     /// op and sends no didDisconnect, so a write in flight now may never return and must not hold the slot.
-    func handleLinkLost(radio: UUID, epoch myEpoch: UInt64) {
+    func handleLinkLost(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) {
         guard myEpoch == epoch, connectionState == .connected else { return }
         logger.error("link lost, reconnecting")
         disconnectWatchTask = nil
         resetLink()
-        scheduleReconnect(radio: radio, epoch: myEpoch)
+        scheduleReconnect(radio: radio, config: config, epoch: myEpoch)
     }
 
-    func scheduleReconnect(radio: UUID, epoch myEpoch: UInt64) {
+    func scheduleReconnect(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) {
         setState(.reconnecting(attempt: 1))
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
-            await self?.reconnectLoop(radio: radio, epoch: myEpoch)
+            await self?.reconnectLoop(radio: radio, config: config, epoch: myEpoch)
         }
     }
 
     /// Capped exponential backoff (1 s, 2 s, 4 s, 8 s, 16 s, then 30 s forever) on the injected clock, until an
     /// attempt connects, a terminal cause appears, or connect/disconnect bumps the epoch. Never scans: attempts
     /// retrieve.
-    func reconnectLoop(radio: UUID, epoch myEpoch: UInt64) async {
+    func reconnectLoop(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) async {
         var delay: Duration = .seconds(1)
         var attempt = 1
         while myEpoch == epoch {
@@ -504,7 +504,7 @@ public actor RNodeSession {
                 return
             }
             guard myEpoch == epoch else { return }
-            switch await runAttempt(radio: radio, epoch: myEpoch) {
+            switch await runAttempt(radio: radio, config: config, epoch: myEpoch) {
             case .connected, .superseded:
                 return
             case .terminal(let reason):
@@ -524,17 +524,24 @@ public actor RNodeSession {
     /// No completed handshake within `handshakeTimeout` of `setNotify` returning, on the injected clock: the
     /// session fails the attempt itself (retryably), abandoning the step in flight; `runAttempt`'s failure path
     /// then drops the BLE link and the caller enters backoff.
-    func startHandshakeTimeout(epoch myEpoch: UInt64, attempt: UInt64) -> Task<Void, Never> {
+    /// Returns the timer's token, for `cancelHandshakeTimeout(_:)`.
+    func startHandshakeTimeout(epoch myEpoch: UInt64, attempt: UInt64) -> UInt64 {
+        cancelHandshakeTimeout()
         handshakeTimerSeq &+= 1
         let seq = handshakeTimerSeq
         activeHandshakeTimer = seq
-        return startTimer(Self.handshakeTimeout) { session in
+        handshakeTimerTask = startTimer(Self.handshakeTimeout) { session in
             await session.handshakeTimedOut(seq: seq, epoch: myEpoch, attempt: attempt)
         }
+        return seq
     }
 
-    func cancelHandshakeTimeout(_ timer: Task<Void, Never>) {
-        timer.cancel()
+    /// Cancels the running handshake timer; with a token, only if that timer is still the running one (an
+    /// abandoned attempt finishing late must not cancel a newer attempt's timer).
+    func cancelHandshakeTimeout(_ seq: UInt64? = nil) {
+        guard let active = activeHandshakeTimer, seq == nil || seq == active else { return }
+        handshakeTimerTask?.cancel()
+        handshakeTimerTask = nil
         activeHandshakeTimer = nil
     }
 
@@ -542,6 +549,7 @@ public actor RNodeSession {
         guard activeHandshakeTimer == seq, myEpoch == epoch,
               connectionState == .connecting || connectionState == .configuring else { return }
         activeHandshakeTimer = nil
+        handshakeTimerTask = nil
         logger.error("handshake timed out")
         abortAttempt(attempt, HandshakeTimedOut())
     }

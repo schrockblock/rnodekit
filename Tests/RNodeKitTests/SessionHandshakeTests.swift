@@ -89,7 +89,9 @@ extension CBMBackedTests {
                 device.receivedFrames.contains { $0.command == RNodeCommand.bandwidth }
             }
             #expect(!early)
-            await clock.advance(by: .milliseconds(100))
+            // 1 ms past the deadline: a timer task reaching the clock late still fires (TestClock suspends a sleep
+            // whose deadline equals `now`).
+            await clock.advance(by: .milliseconds(101))
             #expect(await waitUntil { device.receivedFrames.contains { $0.command == RNodeCommand.bandwidth } })
             let (seen, _) = await collect(events) { $0.rejection != nil }
             #expect(seen.compactMap(\.rejection) == [[
@@ -116,7 +118,7 @@ extension CBMBackedTests {
             let events = rig.session.events()
             let connecting = Task { await rig.session.connect(radio: rig.radio.id, config: sidebandConfig) }
             #expect(await waitForReplyTimer(rig.session, step: RNodeCommand.detect))
-            await clock.advance(by: .seconds(5))
+            await clock.advance(by: .milliseconds(5001))
             let (seen, matched) = await collect(events) { $0.isReconnecting }
             #expect(matched)
             #expect(seen.last == .connection(.reconnecting(attempt: 1)))
@@ -173,6 +175,17 @@ extension CBMBackedTests {
             #expect(seen.last == Self.rejectedTerminal)
         }
 
+        /// The tolerance is two-sided: a radio tuned 101 Hz low is rejected too.
+        @Test func frequencyLowBy101HzIsRejected() async {
+            let device = MockRNodeDevice()
+            device.frequencyOffsetHz = -101
+            let seen = await rejectedEvents(device, config: sidebandConfig)
+            #expect(seen.compactMap(\.rejection) == [[
+                RNodeParameterMismatch(field: .frequency, requested: 868_100_000, reported: 868_099_899),
+            ]])
+            #expect(seen.last == Self.rejectedTerminal)
+        }
+
         @Test func clampedTXPowerIsRejectedBeforeTheRadioTurnsOn() async {
             let device = MockRNodeDevice(maxTXPower: 22)
             let seen = await rejectedEvents(device, config: Self.tx30)
@@ -192,7 +205,7 @@ extension CBMBackedTests {
             let events = rig.session.events()
             let connecting = Task { await rig.session.connect(radio: rig.radio.id, config: sidebandConfig) }
             #expect(await waitForReplyTimer(rig.session, step: RNodeCommand.codingRate))
-            await clock.advance(by: .seconds(5))
+            await clock.advance(by: .milliseconds(5001))
             let (seen, matched) = await collect(events) { $0.isTerminal || $0.isReconnecting }
             #expect(matched)
             #expect(seen.compactMap(\.rejection) == [[
@@ -236,6 +249,29 @@ extension CBMBackedTests {
             #expect(rejected != nil)
             #expect(terminal != nil)
             if let rejected, let terminal { #expect(rejected < terminal) }
+        }
+
+        /// A rejection stays terminal even if the link drops while radio-off and LEAVE are being written
+        /// (TestClock unadvanced, so the 1 s LEAVE bound never ends the write: only the drop can).
+        @Test func aDropWhileLeavingAfterARejectionStaysTerminal() async {
+            let clock = TestClock<Duration>()
+            let gate = AsyncGate()
+            let reached = LockIsolated(false)
+            let rig = await makeRadio(MockRNodeDevice(maxTXPower: 22), clock: clock, wrap: {
+                gatedWrites($0, matching: { $0 == RNodeCommand.leave }, gate: gate, reached: reached)
+            })
+            let events = rig.session.events()
+            let connecting = Task { await rig.session.connect(radio: rig.radio.id, config: Self.tx30) }
+            #expect(await waitUntil { reached.value })
+            rig.device.simulateDisconnect()
+            let (seen, matched) = await collect(events) { $0.isTerminal || $0.isReconnecting }
+            #expect(matched)
+            #expect(seen.compactMap(\.rejection).count == 1)
+            #expect(seen.last == Self.rejectedTerminal)
+            #expect(!seen.contains { $0.isReconnecting })
+            await gate.open()
+            await rig.session.disconnect()
+            await connecting.value
         }
 
         @Test func aRadioThatWillNotStartIsRejected() async {
@@ -332,7 +368,7 @@ extension CBMBackedTests {
             #expect(!reconnectedEarly)
             #expect(early.last == .connection(.configuring))
             let later = rig.session.events()
-            await clock.advance(by: .milliseconds(1))
+            await clock.advance(by: .milliseconds(2))   // to 30.001 s: past the deadline, not on it
             let (seen, matched) = await collect(later) { $0.isReconnecting }
             #expect(matched)
             #expect(seen.last == .connection(.reconnecting(attempt: 1)))
@@ -384,16 +420,28 @@ extension CBMBackedTests {
             #expect(rig.device.receivedFrames.last == Self.leave)
         }
 
+        /// The LEAVE bound is 1 s on the injected clock, pinned from both sides (controller ruling, fix round 1):
+        /// still waiting at 0.999 s, returned at 1.001 s.
         @Test func disconnectReturnsWhenLeaveIsNotAcknowledged() async {
+            let clock = TestClock<Duration>()
             let gate = AsyncGate()
             let reached = LockIsolated(false)
-            let rig = await makeConnectedRig(wrap: {
+            let rig = await makeConnectedRig(clock: clock, wrap: {
                 gatedWrites($0, matching: { $0 == RNodeCommand.leave }, gate: gate, reached: reached)
             })
             #expect(rig.info != nil)
             let session = rig.session
-            #expect(await returnsWithin(.milliseconds(1500)) { await session.disconnect() })
-            #expect(reached.value)
+            let done = LockIsolated(false)
+            Task {
+                await session.disconnect()
+                done.setValue(true)
+            }
+            // The bound's deadline is fixed before the LEAVE write starts, so `reached` means it is set.
+            #expect(await waitUntil { reached.value })
+            await clock.advance(by: .milliseconds(999))
+            #expect(!(await waitUntil(timeout: .milliseconds(300)) { done.value }))
+            await clock.advance(by: .milliseconds(2))
+            #expect(await waitUntil { done.value })
             await gate.open()
         }
 
