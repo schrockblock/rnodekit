@@ -83,7 +83,15 @@ extension RNodeSession {
         // reply is lost.
         let notifications = central.notifications(radio, RNodeGATT.txUUID)
         logger.notice("attempt \(attempt): subscribing to TX")
-        try await central.setNotify(true, radio, RNodeGATT.txUUID)
+        // iOS pairs here: bounded at `notifyTimeout`, a pairing-class failure (spec §5.5).
+        let notifyTimer = startNotifyTimeout(epoch: myEpoch, attempt: attempt)
+        do {
+            try await central.setNotify(true, radio, RNodeGATT.txUUID)
+        } catch {
+            cancelNotifyTimeout(notifyTimer)
+            throw error
+        }
+        cancelNotifyTimeout(notifyTimer)
         try check(myEpoch, attempt: attempt)
         linkSubscribed = true
         handshakeMCU = nil
@@ -113,6 +121,8 @@ extension RNodeSession {
             throw TerminalFailure(reason: Self.configurationRejectedReason)
         }
         logger.notice("attempt \(attempt): configured")
+        // A completed handshake ends any pairing trouble (spec §5.5).
+        pairingFailures = 0
         setState(.connected)
         emit(.configured(info))
         startDisconnectWatch(radio: radio, config: config, epoch: myEpoch, events: linkEvents)

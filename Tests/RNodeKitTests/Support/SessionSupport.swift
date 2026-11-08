@@ -268,9 +268,10 @@ func makeRadio(
     id: UUID = UUID(),
     clock: any Clock<Duration> = ContinuousClock(),
     initialState: CBMManagerState = .poweredOn,
+    extra: [CBMPeripheralSpec] = [],
     wrap: (BluetoothCentralClient) -> BluetoothCentralClient = { $0 }
 ) async -> SessionRig {
-    let radio = await makeMockRadio(id: id, device: device, initialState: initialState)
+    let radio = await makeMockRadio(id: id, device: device, initialState: initialState, extra: extra)
     let log = LockIsolated<[String]>([])
     let session = RNodeSession(central: wrap(recording(radio.central, into: log)), clock: clock)
     return SessionRig(radio: radio, session: session, log: log)
@@ -291,9 +292,10 @@ func makeConnectedRig(
     _ device: MockRNodeDevice = MockRNodeDevice(),
     config: RNodeRadioConfig = sidebandConfig,
     clock: any Clock<Duration> = ContinuousClock(),
+    extra: [CBMPeripheralSpec] = [],
     wrap: (BluetoothCentralClient) -> BluetoothCentralClient = { $0 }
 ) async -> ConnectedRig {
-    let rig = await makeRadio(device, clock: clock, wrap: wrap)
+    let rig = await makeRadio(device, clock: clock, extra: extra, wrap: wrap)
     let events = rig.session.events()
     await rig.session.connect(radio: rig.radio.id, config: config)
     let (seen, _) = await collect(events) { $0.isConfigured }

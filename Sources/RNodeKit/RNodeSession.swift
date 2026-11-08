@@ -17,6 +17,8 @@ public actor RNodeSession {
     static let replyTimeout: Duration = .seconds(5)
     /// From `setNotify` returning to `.configured`.
     static let handshakeTimeout: Duration = .seconds(30)
+    /// `setNotify` (where iOS pairs) must return within this, or the attempt is a pairing-class failure (spec §5.5).
+    static let notifyTimeout: Duration = .seconds(60)
     /// LEAVE (and the radio-off before it on a rejection) is best effort within this.
     static let leaveTimeout: Duration = .seconds(1)
     static let maxBackoff: Duration = .seconds(30)
@@ -90,6 +92,16 @@ public actor RNodeSession {
     /// The attempt that has rejected the configuration. However it ends from then on (a drop or power-off while
     /// radio-off and LEAVE are written included), it ends terminal: a rejection never turns into a retry.
     var rejectingAttempt: UInt64?
+    /// Consecutive pairing-class failures (spec §5.5). Reset by `connect` and by a completed handshake.
+    var pairingFailures = 0
+    /// The running `setNotify` bound; a timer cancelled (or replaced) as it fired does nothing.
+    var notifyTimerSeq: UInt64 = 0
+    var activeNotifyTimer: UInt64?
+    var notifyTimerTask: Task<Void, Never>?
+    /// Tests only: the `setNotify` bound's deadline is fixed on the clock.
+    var notifyTimerArmed: Bool { activeNotifyTimer != nil }
+    /// Tests only: the handshake step still waiting for its replies.
+    var awaitingReply: UInt8? { waiter?.step }
 
     /// The config of the link being made or held, for ending a configured link as retryable from a frame.
     var linkConfig: RNodeRadioConfig?
@@ -128,6 +140,7 @@ public actor RNodeSession {
         let myEpoch = epoch
         // Before any await: even a connect superseded at once has emitted it.
         setState(.connecting)
+        pairingFailures = 0
         await tearDownLink()
         guard myEpoch == epoch else { return }
         radioID = radio
@@ -224,6 +237,7 @@ public actor RNodeSession {
         resetSlot()
         finishWaiter(.failure(RNodeSessionError.notConnected))
         cancelHandshakeTimeout()
+        cancelNotifyTimeout()
         linkSubscribed = false
         linkConfig = nil
         clearHeldSignal()
@@ -276,7 +290,7 @@ public actor RNodeSession {
             guard myEpoch == epoch else { return .superseded }
             if rejectingAttempt == id { return .terminal(Self.configurationRejectedReason) }
             if let terminal = error as? TerminalFailure { return .terminal(terminal.reason) }
-            return .retryable(String(describing: error))
+            return linkFailureOutcome(error)
         }
     }
 
@@ -295,6 +309,7 @@ public actor RNodeSession {
         currentAttempt = 0
         attemptTask?.cancel()
         cancelHandshakeTimeout()
+        cancelNotifyTimeout()
         outcome.resume(returning: .failure(error))
     }
 
@@ -510,13 +525,13 @@ public actor RNodeSession {
     }
 
     /// While attempt `attempt` is in progress, the stream ending means the link dropped: fail the attempt
-    /// (retryably) now rather than wait for a reply or handshake timer. Once configured, the disconnect watch owns
-    /// link loss.
+    /// now rather than wait for a reply or handshake timer (ruling #30), with FCB's error so a pairing-removed drop
+    /// is classified as one. Once configured, the disconnect watch owns link loss.
     func notificationsEnded(_ error: (any Error)?, link: UInt64, attempt: UInt64) {
         guard link == notificationLink else { return }
         logger.error("TX notification stream ended: \(String(describing: error), privacy: .public)")
         guard attemptOutcome != nil, attempt == currentAttempt else { return }
-        abortAttempt(attempt, NotificationsEnded())
+        abortAttempt(attempt, error ?? NotificationsEnded())
     }
 
     /// The awaited reply goes to the handshake step; everything else is an event or ignored, and never fails a step
@@ -568,101 +583,7 @@ public actor RNodeSession {
             interferenceRSSI: b[10] == 0xFF ? nil : dBm(b[10]))
     }
 
-    // MARK: - Reconnect
-
-    /// FCB's `events()` is process-global: only THIS radio's didDisconnect counts. A non-poweredOn state counts
-    /// too: iOS sends no didDisconnect on power-off.
-    func startDisconnectWatch(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64,
-                              events: AsyncStream<CentralEvent>) {
-        disconnectWatchTask?.cancel()
-        disconnectWatchTask = Task { [weak self] in
-            for await event in events {
-                switch event {
-                case .didDisconnect(let peripheral, _) where peripheral.id == radio:
-                    await self?.handleLinkLost(radio: radio, config: config, epoch: myEpoch)
-                    return
-                case .didUpdateState(let state) where state != .poweredOn:
-                    await self?.handleLinkLost(radio: radio, config: config, epoch: myEpoch)
-                    return
-                default:
-                    continue
-                }
-            }
-        }
-    }
-
-    /// The configured link is gone. Its notification loop and write slot belong to it: a power-off fails no FCB
-    /// op and sends no didDisconnect, so a write in flight now may never return and must not hold the slot.
-    func handleLinkLost(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) {
-        guard myEpoch == epoch, connectionState == .connected else { return }
-        logger.error("link lost, reconnecting")
-        disconnectWatchTask = nil
-        resetLink()
-        scheduleReconnect(radio: radio, config: config, epoch: myEpoch)
-    }
-
-    /// Spec §5.4: ERROR 01/02 and RESET end a CONFIGURED link as retryable. Only while `.connected` (ruling #25):
-    /// during the handshake an ERROR is an event only and step 5 decides from the RADIO_STATE echo. The BLE link
-    /// is still up, so it is dropped before the first retry.
-    func endConfiguredLink(_ why: String) {
-        guard connectionState == .connected, let radio = radioID, let config = linkConfig else { return }
-        logger.error("\(why, privacy: .public) while connected, reconnecting")
-        let myEpoch = epoch
-        disconnectWatchTask?.cancel()
-        disconnectWatchTask = nil
-        resetLink()
-        scheduleReconnect(radio: radio, config: config, epoch: myEpoch, droppingLink: true)
-    }
-
-    /// `droppingLink`: the BLE link is still up and is disconnected before the first retry's delay.
-    func scheduleReconnect(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64, droppingLink: Bool = false) {
-        setState(.reconnecting(attempt: 1))
-        reconnectTask?.cancel()
-        reconnectTask = Task { [weak self] in
-            if droppingLink {
-                await self?.dropLinkForRetry(radio: radio, epoch: myEpoch)
-            }
-            await self?.reconnectLoop(radio: radio, config: config, epoch: myEpoch)
-        }
-    }
-
-    /// Disconnects the still-up link before a retry, unless `connect`/`disconnect` has superseded it (bumping
-    /// the epoch, which also cancels this task): a stale task must never disconnect a newer link. Awaited before
-    /// the first attempt subscribes to `central.events()`, so its didDisconnect can't reach the new link's watch.
-    func dropLinkForRetry(radio: UUID, epoch myEpoch: UInt64) async {
-        guard myEpoch == epoch, !Task.isCancelled else { return }
-        try? await central.disconnect(radio)
-    }
-
-    /// Capped exponential backoff (1 s, 2 s, 4 s, 8 s, 16 s, then 30 s forever) on the injected clock, until an
-    /// attempt connects, a terminal cause appears, or connect/disconnect bumps the epoch. Never scans: attempts
-    /// retrieve.
-    func reconnectLoop(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) async {
-        var delay: Duration = .seconds(1)
-        var attempt = 1
-        while myEpoch == epoch {
-            do {
-                try await clock.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard myEpoch == epoch else { return }
-            switch await runAttempt(radio: radio, config: config, epoch: myEpoch) {
-            case .connected, .superseded:
-                return
-            case .terminal(let reason):
-                logger.error("reconnect attempt \(attempt) failed for good: \(reason, privacy: .public)")
-                radioID = nil
-                setState(.disconnected(reason: reason))
-                return
-            case .retryable(let reason):
-                logger.error("reconnect attempt \(attempt) failed: \(reason, privacy: .public)")
-                delay = min(delay * 2, Self.maxBackoff)
-                attempt += 1
-                setState(.reconnecting(attempt: attempt))
-            }
-        }
-    }
+    // MARK: - Handshake timer
 
     /// No completed handshake within `handshakeTimeout` of `setNotify` returning, on the injected clock: the
     /// session fails the attempt itself (retryably), abandoning the step in flight; `runAttempt`'s failure path
