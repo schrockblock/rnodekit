@@ -1,0 +1,227 @@
+{
+  "segments" : [
+    {
+      "command" : "detect",
+      "input" : "c00873c05000c04800c04900c0",
+      "reply" : "c00846c0c0500156c0c04880c0c04981c0",
+      "row" : "detect"
+    },
+    {
+      "command" : "setFrequency",
+      "input" : "c001082a7440c0",
+      "reply" : "c001082a7440c0",
+      "row" : "setFrequency\/137000000",
+      "value" : 137000000
+    },
+    {
+      "command" : "setFrequency",
+      "input" : "c00119dae198c0",
+      "reply" : "c00119dae198c0",
+      "row" : "setFrequency\/433775000",
+      "value" : 433775000
+    },
+    {
+      "command" : "setFrequency",
+      "input" : "c00133be27a0c0",
+      "reply" : "c00133be27a0c0",
+      "row" : "setFrequency\/868100000",
+      "value" : 868100000
+    },
+    {
+      "command" : "setFrequency",
+      "input" : "c0013689cadbdcc0",
+      "reply" : "c0013689cadbdcc0",
+      "row" : "setFrequency\/915000000",
+      "value" : 915000000
+    },
+    {
+      "command" : "setFrequency",
+      "input" : "c001b2d05e00c0",
+      "reply" : "c001b2d05e00c0",
+      "row" : "setFrequency\/3000000000",
+      "value" : 3000000000
+    },
+    {
+      "command" : "setFrequency",
+      "input" : "c001dbdcdbdd0001c0",
+      "reply" : "c001dbdcdbdd0001c0",
+      "row" : "setFrequency\/3235577857",
+      "value" : 3235577857
+    },
+    {
+      "command" : "setBandwidth",
+      "input" : "c00200001e78c0",
+      "reply" : "c00200001e78c0",
+      "row" : "setBandwidth\/7800",
+      "value" : 7800
+    },
+    {
+      "command" : "setBandwidth",
+      "input" : "c0020000f424c0",
+      "reply" : "c0020000f424c0",
+      "row" : "setBandwidth\/62500",
+      "value" : 62500
+    },
+    {
+      "command" : "setBandwidth",
+      "input" : "c0020001e848c0",
+      "reply" : "c0020001e848c0",
+      "row" : "setBandwidth\/125000",
+      "value" : 125000
+    },
+    {
+      "command" : "setBandwidth",
+      "input" : "c0020018cba8c0",
+      "reply" : "c0020018cba8c0",
+      "row" : "setBandwidth\/1625000",
+      "value" : 1625000
+    },
+    {
+      "command" : "setTXPower",
+      "input" : "c00300c0",
+      "reply" : "c00300c0",
+      "row" : "setTXPower\/0",
+      "value" : 0
+    },
+    {
+      "command" : "setTXPower",
+      "input" : "c00311c0",
+      "reply" : "c00311c0",
+      "row" : "setTXPower\/17",
+      "value" : 17
+    },
+    {
+      "command" : "setTXPower",
+      "input" : "c00316c0",
+      "reply" : "c00316c0",
+      "row" : "setTXPower\/22",
+      "value" : 22
+    },
+    {
+      "command" : "setTXPower",
+      "input" : "c00325c0",
+      "reply" : "c00316c0",
+      "row" : "setTXPower\/37",
+      "value" : 37
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c00405c0",
+      "reply" : "c00405c0",
+      "row" : "setSpreadingFactor\/5",
+      "value" : 5
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c00406c0",
+      "reply" : "c00406c0",
+      "row" : "setSpreadingFactor\/6",
+      "value" : 6
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c00407c0",
+      "reply" : "c00407c0",
+      "row" : "setSpreadingFactor\/7",
+      "value" : 7
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c00408c0",
+      "reply" : "c00408c0",
+      "row" : "setSpreadingFactor\/8",
+      "value" : 8
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c00409c0",
+      "reply" : "c00409c0",
+      "row" : "setSpreadingFactor\/9",
+      "value" : 9
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c0040ac0",
+      "reply" : "c0040ac0",
+      "row" : "setSpreadingFactor\/10",
+      "value" : 10
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c0040bc0",
+      "reply" : "c0040bc0",
+      "row" : "setSpreadingFactor\/11",
+      "value" : 11
+    },
+    {
+      "command" : "setSpreadingFactor",
+      "input" : "c0040cc0",
+      "reply" : "c0040cc0",
+      "row" : "setSpreadingFactor\/12",
+      "value" : 12
+    },
+    {
+      "command" : "setCodingRate",
+      "input" : "c00505c0",
+      "reply" : "c00505c0",
+      "row" : "setCodingRate\/5",
+      "value" : 5
+    },
+    {
+      "command" : "setCodingRate",
+      "input" : "c00506c0",
+      "reply" : "c00506c0",
+      "row" : "setCodingRate\/6",
+      "value" : 6
+    },
+    {
+      "command" : "setCodingRate",
+      "input" : "c00507c0",
+      "reply" : "c00507c0",
+      "row" : "setCodingRate\/7",
+      "value" : 7
+    },
+    {
+      "command" : "setCodingRate",
+      "input" : "c00508c0",
+      "reply" : "c00508c0",
+      "row" : "setCodingRate\/8",
+      "value" : 8
+    },
+    {
+      "command" : "setRadioState",
+      "input" : "c00601c0",
+      "reply" : "c00601c0c00601c0",
+      "row" : "setRadioState\/1",
+      "value" : 1
+    },
+    {
+      "command" : "setRadioState",
+      "input" : "c00600c0",
+      "reply" : "c00600c0",
+      "row" : "setRadioState\/0",
+      "value" : 0
+    },
+    {
+      "command" : "injectPacket",
+      "input" : "",
+      "reply" : "c0235ac0c02418c0c000dbdc121f2c39dbdc53dbdd6d7adbdc94a1aedbdddbdcd5e2effcdbdcdbdd23303ddbdc5764dbdd7edbdc98a5b2bfdbdcd9e6f300dbdc1adbdd3441dbdc5b6875dbdddbdc9ca9b6c3dbdcdbddeaf704dbdc1e2bdbdd45dbdc5f6c7986dbdca0adbac7dbdce1dbddfb08dbdc222f3cdbdddbdc63707d8adbdcdbddb1becbdbdce5f2dbdd0cdbdc2633404ddbdc6774818edbdca8dbddc2cfdbdce9f603dbdddbdc2a374451dbdcdbdd788592dbdcacb9dbddd3dbdcedfa0714dbdc2e3b4855dbdc6fdbdd8996dbdcb0bdcadbdddbdcf1fe0b18dbdcdbdd3f4c59dbdc7380dbdd9adbdcb4c1cedbdddbdcf5020f1cdbdc36dbdd505ddbdc778491dbdddbdcb8c5d2dfdbdcdbdd061320dbdc3a47dbdd61dbdc7b8895a2dbdcbcc9d6e3dbdcfddbdd1724dbdc3e4b58dbdddbdc7f8c99a6dbdcdbddcddae7dbdc010edbdd28dbdc424f5c69dbdc83909daadbdcc4dbdddeebdbdc05121fdbdddbdc4653606ddbdcdbdd94a1aedbdcc8d5dbddefdbdc09162330dbdc4a576471dbdc8bdbdda5b2dbdcccd9e6dbdddbdc0d1a2734dbdcdbdd5b6875dbdc8f9cdbddb6dbdcd0ddeaf7dbdc111e2b38dbdc52dbdd6c79dbdc93a0addbdddbdcd4e1eefbdbdcdbdd222f3cdbdc5663dbdd7ddbdc97a4b1bedbdcd8e5f2ffdbdc19dbdd3340dbdc5a6774dbdddbdc9ba8b5c2dbdcdbdde9f603dbdc1d2adbdd44dbdc5e6b7885dbdc9facb9c6dbdce0dbddfa07dbdc212e3bdbdddbdc626f7c89dbdcdbddb0bdcadbdce4f1dbdd0bdbdc25323f4cdbdc6673808ddbdca7dbddc1cedbdce8f502dbdddbdc29364350dbdcdbdd778491dbdcabb8dbddd2dbdcecf90613dbdc2d3a4754dbdc6edbdd8895dbdcafbcc9dbdddbdcf0fd0a17dbdcdbdd3e4b58dbdc727fdbdd99dbdcb3dbdccddadbdcf4010e1bdbdc35dbdd4f5cdbdc768390dbdddbdcb7c4c0",
+      "row" : "injectPacket\/508",
+      "value" : 508
+    },
+    {
+      "command" : "injectChannelStats",
+      "input" : "",
+      "reply" : "c0250064003203e801f43c28ffc0",
+      "row" : "injectChannelStats"
+    },
+    {
+      "command" : "injectError",
+      "input" : "",
+      "reply" : "c09002c0",
+      "row" : "injectError\/2",
+      "value" : 2
+    }
+  ],
+  "source" : "MockRNodeDevice (Tests\/RNodeKitTests\/MockReplyEmitter.swift)"
+}

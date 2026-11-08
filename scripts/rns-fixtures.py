@@ -12,6 +12,12 @@
 #
 # Usage (conda env `rns`):
 #   conda run -n rns python -I -B scripts/rns-fixtures.py <path/to/RNodeInterface.py> outbound <out.json>
+#   conda run -n rns python -I -B scripts/rns-fixtures.py <path/to/RNodeInterface.py> parse \
+#       Tests/RNodeKitTests/Fixtures/mock-replies.json Tests/RNodeKitTests/Fixtures/mock-replies-parsed.json
+#
+# `parse` runs each segment the Swift emitter wrote (MockReplyEmitter) through RNS's own readLoop on a
+# radio-less instance and records what RNS stored. RNS keeps only the last echo per field, so every
+# segment gets a fresh instance.
 #
 # RNS's other modules (RNS.Interfaces.Interface etc.) come from the conda env; the version used is
 # recorded in the output as "rns_version". The pinned RNodeInterface.py itself is loaded by path.
@@ -174,19 +180,147 @@ def outbound(module, sha, rns_version):
     }
 
 
-def main():
-    if len(sys.argv) != 4:
-        fail("usage: rns-fixtures.py <RNodeInterface.py> outbound <out.json>")
-    path, subcommand, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
-    if subcommand != "outbound":
-        fail("unknown subcommand " + subcommand)
-    module, sha = load_rnode_module(path)
-    import RNS
+class FakeSerial:
+    """Hands RNS's readLoop the reply bytes one at a time; closes itself after the last one."""
 
-    result = outbound(module, sha, RNS.__version__)
+    def __init__(self, data):
+        self.data = data
+        self.position = 0
+        self.closed = False
+
+    @property
+    def is_open(self):
+        return self.position < len(self.data)
+
+    @property
+    def in_waiting(self):
+        return len(self.data) - self.position
+
+    def read(self, n):
+        out = self.data[self.position:self.position + n]
+        self.position += len(out)
+        return out
+
+    def close(self):
+        self.closed = True
+
+
+class RecordingOwner:
+    """Stands in for Transport: remembers every packet RNS delivers."""
+
+    def __init__(self):
+        self.packets = []
+
+    def inbound(self, data, interface):
+        self.packets.append(bytes(data))
+
+
+# The fields readLoop writes that the Swift tests read, with the values RNodeInterface.__init__ gives them
+# (PY:238-282), so an untouched field reads as RNS would have it.
+PARSED_DEFAULTS = {
+    "r_frequency": None,
+    "r_bandwidth": None,
+    "r_txpower": None,
+    "r_sf": None,
+    "r_cr": None,
+    "r_state": None,
+    "detected": False,
+    "firmware_ok": False,
+    "maj_version": 0,
+    "min_version": 0,
+    "platform": None,
+    "mcu": None,
+    "r_stat_rssi": None,
+    "r_stat_snr": None,
+    "r_stat_q": None,
+    "r_airtime_short": 0.0,
+    "r_airtime_long": 0.0,
+    "r_channel_load_short": 0.0,
+    "r_channel_load_long": 0.0,
+    "r_current_rssi": None,
+    "r_noise_floor": None,
+    "r_interference": None,
+}
+
+
+def make_reader(module, data):
+    iface = module.RNodeInterface.__new__(module.RNodeInterface)
+    # Attributes readLoop and the helpers it calls read; set here, never by editing RNS.
+    for name, value in PARSED_DEFAULTS.items():
+        setattr(iface, name, value)
+    iface.serial = FakeSerial(data)
+    iface.owner = RecordingOwner()
+    iface.name = "fixture"          # str(self) in RNS.log calls (PY:1255-1256)
+    iface.HW_MTU = 508              # PY:195
+    iface.timeout = 100             # PY:205, read at PY:1139
+    iface.online = True
+    iface.detached = True           # no reconnect, no error logging (PY:1161, 1173)
+    iface.reconnecting = False
+    iface.use_tcp = False           # PY:1152
+    iface.id_interval = None        # PY:1146
+    iface.id_callsign = None
+    iface.first_tx = None
+    iface.rxb = 0                   # process_incoming (PY:709)
+    iface.hw_errors = []
+    iface.r_interference_l = None
+    iface.r_lock = None
+    iface.r_random = None
+    return iface
+
+
+def parse(module, sha, rns_version, replies_path):
+    with open(replies_path, "r", encoding="utf-8") as handle:
+        replies = json.load(handle)
+    rows = []
+    for segment in replies["segments"]:
+        reply = bytes.fromhex(segment["reply"])
+        iface = make_reader(module, reply)
+        iface.readLoop()
+        consumed = iface.serial.position
+        # readLoop swallows every exception (PY:1159), so a missing attribute would end the read early and
+        # silently. Require it to reach the last byte; ERROR 02 raises IOError on its code byte (PY:1081-1083),
+        # leaving only the closing FEND unread.
+        expected = len(reply) - 1 if segment["command"] == "injectError" else len(reply)
+        if consumed != expected:
+            fail("row %s: readLoop stopped after %d of %d bytes, expected %d"
+                 % (segment["row"], consumed, len(reply), expected))
+        rows.append({
+            "row": segment["row"],
+            "reply": segment["reply"],
+            "consumed": consumed,
+            "fields": {name: getattr(iface, name) for name in PARSED_DEFAULTS},
+            "packets": [packet.hex() for packet in iface.owner.packets],
+        })
+    return {
+        "rns_version": rns_version,
+        "source": "RNS/Interfaces/RNodeInterface.py",
+        "sha256": sha,
+        "rows": rows,
+    }
+
+
+def write_json(result, out_path):
     with open(out_path, "w", encoding="utf-8") as handle:
         json.dump(result, handle, indent=2, sort_keys=True)
         handle.write("\n")
+
+
+def main():
+    usage = ("usage: rns-fixtures.py <RNodeInterface.py> outbound <out.json>\n"
+             "       rns-fixtures.py <RNodeInterface.py> parse <mock-replies.json> <out.json>")
+    if len(sys.argv) < 3:
+        fail(usage)
+    path, subcommand = sys.argv[1], sys.argv[2]
+    if subcommand == "outbound" and len(sys.argv) == 4:
+        module, sha = load_rnode_module(path)
+        import RNS
+        write_json(outbound(module, sha, RNS.__version__), sys.argv[3])
+    elif subcommand == "parse" and len(sys.argv) == 5:
+        module, sha = load_rnode_module(path)
+        import RNS
+        write_json(parse(module, sha, RNS.__version__, sys.argv[3]), sys.argv[4])
+    else:
+        fail(usage)
 
 
 main()
