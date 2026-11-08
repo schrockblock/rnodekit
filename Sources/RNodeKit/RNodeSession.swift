@@ -194,7 +194,9 @@ public actor RNodeSession {
     /// BLE. The frame is written in chunks of `min(maximumWriteValueLength(.withoutResponse), 512)` bytes (at
     /// least 20), in order, all under ONE hold of the write slot, so chunks of two frames never interleave and no
     /// handshake command lands inside a data frame. Returns when the last chunk's write returns: "handed to the
-    /// radio", not "transmitted". Throws `notConnected` unless `.connected`, or if the link is torn down mid-frame.
+    /// radio", not "transmitted". Throws `emptyPacket` or `packetTooLarge` before touching BLE, and `notConnected`
+    /// unless `.connected` or if the session tears the link down mid-frame. A chunk write that FCB itself fails (a
+    /// power-off or a peer drop failing the pending write, say) throws FCB's `BluetoothError` unchanged.
     public func send(_ packet: Data) async throws {
         guard !packet.isEmpty else { throw RNodeSessionError.emptyPacket }
         guard packet.count <= KISSDecoder.maxPayload else { throw RNodeSessionError.packetTooLarge }
@@ -277,6 +279,9 @@ public actor RNodeSession {
     /// Runs one attempt in its own task, so `disconnect()` can cancel the parts that do honor cancellation (the
     /// powered-on wait), and waits on the session-owned outcome rather than on the task itself.
     func runAttempt(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) async -> AttemptOutcome {
+        // Defensive: one outcome slot, so an attempt still waiting here is resolved as superseded before the slot
+        // is reused. Overwriting it would leak its continuation and leave its caller suspended forever.
+        abortAttempt(nil, CancellationError())
         attemptSeq &+= 1
         let id = attemptSeq
         currentAttempt = id
@@ -545,7 +550,10 @@ public actor RNodeSession {
     func notificationsEnded(_ error: (any Error)?, link: UInt64, attempt: UInt64) {
         guard link == notificationLink else { return }
         logger.error("TX notification stream ended: \(String(describing: error), privacy: .public)")
-        guard attemptOutcome != nil, attempt == currentAttempt else { return }
+        // The same state guard as `adapterLeftPoweredOn` and `handshakeTimedOut`: once `.connected`, the
+        // disconnect watch owns the loss.
+        guard attemptOutcome != nil, attempt == currentAttempt,
+              connectionState == .connecting || connectionState == .configuring else { return }
         abortAttempt(attempt, error ?? NotificationsEnded())
     }
 

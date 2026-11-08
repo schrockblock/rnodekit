@@ -563,6 +563,80 @@ extension CBMBackedTests {
             #expect(await rig.session.connectionState == .connected)
             await rig.session.disconnect()
         }
+
+        /// Final review I2: the TX stream ending just as the handshake completes (`.connected` set, the attempt
+        /// not yet resolved by its resolver task) must not fail the attempt. Deterministic: the clock read in
+        /// `markLinkConfigured`, the first one while `.connected`, delivers the stream's end on the actor there.
+        @Test func streamEndingAsTheHandshakeCompletesDoesNotFailTheAttempt() async {
+            let clock = HookedClock()
+            let rig = await makeRadio(clock: clock)
+            let session = rig.session
+            let fired = LockIsolated(false)
+            clock.onNow.setValue {
+                session.assumeIsolated { s in
+                    guard s.connectionState == .connected, !fired.value else { return }
+                    fired.setValue(true)
+                    s.notificationsEnded(nil, link: s.notificationLink, attempt: s.currentAttempt)
+                }
+            }
+            let events = session.events()
+            await session.connect(radio: rig.radio.id, config: sidebandConfig)
+            clock.onNow.setValue(nil)
+            #expect(fired.value)
+            #expect(await session.connectionState == .connected)
+            let (seen, _) = await collect(events, timeout: .milliseconds(300)) { _ in false }
+            #expect(!seen.contains { $0.isReconnecting })
+            #expect(seen.filter(\.isConfigured).count == 1)
+            #expect(rig.connects == 1)
+            await session.disconnect()
+        }
+
+        /// Final review I2, defensive half: `runAttempt` never overwrites an outcome still waiting; it resolves it
+        /// as superseded first, so no continuation leaks and no caller stays suspended.
+        @Test func runAttemptResolvesAnOutcomeStillWaiting() async {
+            let rig = await makeRadio()
+            let session = rig.session
+            let stale = LockIsolated<Result<Void, any Error>?>(nil)
+            Task {
+                let result = await session.parkOutcomeForTest()
+                stale.setValue(result)
+            }
+            #expect(await sessionWaitUntil { await session.hasPendingOutcome })
+            let outcome = await session.runAttempt(radio: rig.radio.id, config: sidebandConfig,
+                                                   epoch: await session.epoch)
+            if case .connected = outcome {} else { Issue.record("attempt did not connect: \(outcome)") }
+            #expect(await waitUntil(timeout: .seconds(2)) { stale.value != nil })
+            if case .failure(let error)? = stale.value {
+                #expect(error is CancellationError)
+            } else {
+                Issue.record("stale outcome not failed: \(String(describing: stale.value))")
+            }
+            await session.disconnect()
+        }
+    }
+}
+
+extension RNodeSession {
+    /// Tests only: parks a stand-in attempt in the outcome slot, as an attempt racing `runAttempt` would.
+    func parkOutcomeForTest() async -> Result<Void, any Error> {
+        await withCheckedContinuation { attemptOutcome = $0 }
+    }
+
+    var hasPendingOutcome: Bool { attemptOutcome != nil }
+}
+
+/// The real `ContinuousClock`, with `onNow` run on every `now` read. The session reads `now` only on its actor
+/// (`sleeper`, `elapsedProbe`), so the hook may `assumeIsolated` the session.
+final class HookedClock: Clock, Sendable {
+    let base = ContinuousClock()
+    let onNow = LockIsolated<(@Sendable () -> Void)?>(nil)
+    var now: ContinuousClock.Instant {
+        onNow.value?()
+        return base.now
+    }
+    var minimumResolution: Duration { base.minimumResolution }
+    func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
+        try await base.sleep(until: deadline, tolerance: tolerance)
     }
 }
 

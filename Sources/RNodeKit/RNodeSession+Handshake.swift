@@ -125,6 +125,10 @@ extension RNodeSession {
         pairingFailures = 0
         setState(.connected)
         emit(.configured(info))
+        // Resolve the attempt NOW, on the actor, not later from the resolver task: in that hop the attempt would
+        // still look in progress while the link is `.connected`, so a TX stream ending then would fail an attempt
+        // that succeeded, and the disconnect watch would handle the same drop again (final review I2).
+        resolveAttempt(attempt, .success(()))
         markLinkConfigured()
         startDisconnectWatch(radio: radio, config: config, epoch: myEpoch, events: linkEvents)
     }

@@ -5,9 +5,10 @@ import RNodeKit
 
 /// A scripted RNode as a CoreBluetoothMock peripheral, speaking KISS over the NUS RX (write) / TX (notify) pair.
 ///
-/// Every reply is rebuilt from the firmware's serial callback at RNode_Firmware `56775c5` (1.86), not from
-/// RNodeKit's decoder; comments cite `FW/<file>:<line>`. `scripts/rns-fixtures.py parse` feeds the replies to
-/// RNS's own `readLoop` (see `MockReplyEmitter` in the tests). No firmware code is copied, only behaviour.
+/// Every reply reproduces the documented behaviour of the firmware's serial callback at RNode_Firmware `56775c5`
+/// (1.86), written independently of both the firmware and RNodeKit's decoder; comments cite `FW/<file>:<line>`
+/// for each behaviour. `scripts/rns-fixtures.py parse` feeds the replies to RNS's own `readLoop` (see
+/// `MockReplyEmitter` in the tests). No firmware code is copied (spec §9): behaviour and citations only.
 ///
 /// Not modelled: the radio lock (`FW/RNode_Firmware.ino:564-570`; a radio-on before every parameter is set
 /// would answer state 00), TX itself (a DATA frame is recorded, never transmitted, and no `ERROR 02` is sent
@@ -456,7 +457,7 @@ public final class MockRNodeDevice: @unchecked Sendable {
     }
 }
 
-// MARK: - Frame writers, transcribed from FW/Utilities.h
+// MARK: - Frame writers, written independently to match the behaviour of FW/Utilities.h:801-828 (no firmware code)
 
 enum FirmwareFrames {
     /// ERROR_INITRADIO (FW/Framing.h:111).

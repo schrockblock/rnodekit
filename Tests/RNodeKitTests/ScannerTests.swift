@@ -103,6 +103,68 @@ struct ScannerClosureTests {
         let found = await firstRNode(RNodeScanner.scan(central: scanningCentral([radio])))
         #expect(found == DiscoveredRNode(id: radio.peripheral.id, name: "RNode Periph", rssi: -33))
     }
+
+    /// Final review M3: an off→on bounce that is over before the scanner looks must rescan, not read as a
+    /// superseding scan. Deterministic: both state changes are yielded before the scan ends, in FCB's order
+    /// (state first, then the scan retired).
+    @Test func quickPowerBounceRescans() async {
+        let adapter = FakeAdapter()
+        let finished = LockIsolated(false)
+        let consumer = Task {
+            for await _ in RNodeScanner.scan(central: adapter.central) {}
+            finished.setValue(true)
+        }
+        #expect(await waitUntil { adapter.scans.value.count == 1 })
+        adapter.set(.poweredOff)
+        adapter.set(.poweredOn)
+        adapter.scans.value[0].finish()
+        let rescanned = await waitUntil { adapter.scans.value.count == 2 }
+        #expect(rescanned)
+        #expect(!finished.value)
+        consumer.cancel()
+    }
+
+    /// The other side: the scan ends with no state change (another owner's scan took the radio): finish.
+    @Test func scanEndingWhileOnFinishes() async {
+        let adapter = FakeAdapter()
+        let finished = LockIsolated(false)
+        let consumer = Task {
+            for await _ in RNodeScanner.scan(central: adapter.central) {}
+            finished.setValue(true)
+        }
+        #expect(await waitUntil { adapter.scans.value.count == 1 })
+        adapter.scans.value[0].finish()
+        #expect(await waitUntil { finished.value })
+        #expect(adapter.scans.value.count == 1)
+        consumer.cancel()
+    }
+}
+
+/// A closure central with a settable adapter state. Like FCB, each state stream replays the current state and
+/// then receives every change; each scan's continuation is kept so the test can end it.
+private final class FakeAdapter: Sendable {
+    let state = LockIsolated<CBManagerState>(.poweredOn)
+    let subscribers = LockIsolated<[AsyncStream<CBManagerState>.Continuation]>([])
+    let scans = LockIsolated<[AsyncStream<DiscoveredPeripheral>.Continuation]>([])
+
+    func set(_ new: CBManagerState) {
+        state.setValue(new)
+        for subscriber in subscribers.value { subscriber.yield(new) }
+    }
+
+    var central: BluetoothCentralClient {
+        var central = BluetoothCentralClient.testValue
+        central.state = {
+            AsyncStream { continuation in
+                self.subscribers.withValue { $0.append(continuation) }
+                continuation.yield(self.state.value)
+            }
+        }
+        central.scan = { _, _ in
+            AsyncStream { continuation in self.scans.withValue { $0.append(continuation) } }
+        }
+        return central
+    }
 }
 
 extension CBMBackedTests {
