@@ -20,6 +20,16 @@ public actor RNodeSession {
     /// LEAVE (and the radio-off before it on a rejection) is best effort within this.
     static let leaveTimeout: Duration = .seconds(1)
     static let maxBackoff: Duration = .seconds(30)
+    /// A partial frame that receives no bytes for this long is discarded (spec §5.1; PY:388, 1139).
+    static let partialFrameTimeout: Duration = .milliseconds(1250)
+    /// Chunks are `min(maximumWriteValueLength(.withoutResponse), maxChunk)`, but at least `minChunk` (spec §5.3).
+    static let maxChunk = 512
+    static let minChunk = 20
+    /// RSSI bytes (STAT_RSSI and CHTM's three) are dBm + 157 (FW/Utilities.h:871-877, 959-983; PY:115, 882, 951-974).
+    static let rssiOffset = 157
+    /// ERROR codes that end a configured link as retryable: ERROR_INITRADIO and ERROR_TXFAILED (FW/Framing.h:111-112;
+    /// RNS reconnects on both, PY:1077-1083).
+    static let linkEndingErrors: Set<UInt8> = [0x01, 0x02]
 
     /// Held strongly: FCB's notification streams do not keep the client alive.
     let central: BluetoothCentralClient
@@ -81,6 +91,17 @@ public actor RNodeSession {
     /// radio-off and LEAVE are written included), it ends terminal: a rejection never turns into a retry.
     var rejectingAttempt: UInt64?
 
+    /// The config of the link being made or held, for ending a configured link as retryable from a frame.
+    var linkConfig: RNodeRadioConfig?
+    /// STAT_RSSI / STAT_SNR held for the next DATA frame (spec §5.4). Cleared after each packet and with each link.
+    var heldRSSI: Int?
+    var heldSNR: Double?
+    /// The partial-frame timer (spec §5.1); a timer replaced or cancelled as it fired does nothing.
+    var partialTimerSeq: UInt64 = 0
+    var partialTimerTask: Task<Void, Never>?
+    /// Tests only: a partial frame's discard deadline is fixed on the clock.
+    var partialFrameTimerArmed: Bool { partialTimerTask != nil }
+
     public init(central: BluetoothCentralClient, clock: any Clock<Duration> = ContinuousClock()) {
         self.central = central
         self.clock = clock
@@ -139,6 +160,41 @@ public actor RNodeSession {
         setState(.disconnected(reason: nil))
     }
 
+    // MARK: - Send
+
+    /// One whole packet, 1–508 bytes, as one DATA frame (spec §5.3). The size checks come before anything touches
+    /// BLE. The frame is written in chunks of `min(maximumWriteValueLength(.withoutResponse), 512)` bytes (at
+    /// least 20), in order, all under ONE hold of the write slot, so chunks of two frames never interleave and no
+    /// handshake command lands inside a data frame. Returns when the last chunk's write returns: "handed to the
+    /// radio", not "transmitted". Throws `notConnected` unless `.connected`, or if the link is torn down mid-frame.
+    public func send(_ packet: Data) async throws {
+        guard !packet.isEmpty else { throw RNodeSessionError.emptyPacket }
+        guard packet.count <= KISSDecoder.maxPayload else { throw RNodeSessionError.packetTooLarge }
+        guard connectionState == .connected, let radio = radioID else { throw RNodeSessionError.notConnected }
+        let frame = RNodeCommand.data(packet)
+        let generation = try await acquireSlot()
+        defer { releaseSlot(generation) }
+        // Chunks use the without-response length even for acknowledged writes, so no write needs a long
+        // (prepared) write.
+        let maximum = await central.maximumWriteValueLength(radio, .withoutResponse)
+        guard generation == slotGeneration else { throw RNodeSessionError.notConnected }
+        let chunk = Self.chunkSize(maximum)
+        // Read from RX at the handshake. No `canSendWriteWithoutResponse` gate in v1 (ruling #28): ESP32 and nRF52
+        // RX advertise `.write`, so real boards take the acknowledged path.
+        let type = writeType
+        var start = frame.startIndex
+        while start < frame.endIndex {
+            let end = min(start + chunk, frame.endIndex)
+            try await central.writeValue(frame.subdata(in: start..<end), radio, RNodeGATT.rxUUID, type)
+            guard generation == slotGeneration else { throw RNodeSessionError.notConnected }
+            start = end
+        }
+    }
+
+    static func chunkSize(_ maximumWithoutResponse: Int) -> Int {
+        max(minChunk, min(maximumWithoutResponse, maxChunk))
+    }
+
     /// Cancels the current link's reconnect loop, disconnect watch and attempt. Callers bump `epoch` first.
     func stopLinkTasks() {
         reconnectTask?.cancel()
@@ -169,6 +225,8 @@ public actor RNodeSession {
         finishWaiter(.failure(RNodeSessionError.notConnected))
         cancelHandshakeTimeout()
         linkSubscribed = false
+        linkConfig = nil
+        clearHeldSignal()
     }
 
     enum AttemptOutcome {
@@ -382,6 +440,7 @@ public actor RNodeSession {
     func startNotificationLoop(_ notifications: AsyncThrowingStream<Data, any Error>, attempt: UInt64) {
         stopNotificationLoop()
         decoder = KISSDecoder()
+        clearHeldSignal()
         let link = notificationLink
         notificationTask = Task { [weak self] in
             do {
@@ -399,13 +458,55 @@ public actor RNodeSession {
         notificationTask?.cancel()
         notificationTask = nil
         notificationLink &+= 1
+        cancelPartialFrameTimer()
     }
 
     func deliver(_ data: Data, link: UInt64) {
         guard link == notificationLink else { return }
-        for frame in decoder.feed(data) {
+        let droppedBefore = decoder.oversizeDropped
+        let frames = decoder.feed(data)
+        if decoder.oversizeDropped > droppedBefore {
+            logger.error("dropped an oversize frame (over \(KISSDecoder.maxPayload) bytes)")
+        }
+        for frame in frames {
+            // A frame can end the link (ERROR 01/02, RESET): the rest belong to it and are dropped.
+            guard link == notificationLink else { return }
             handleFrame(frame)
         }
+        guard link == notificationLink else { return }
+        armPartialFrameTimer()
+    }
+
+    /// Restarts the 1250 ms partial-frame timer on the injected clock whenever bytes arrive and a frame is still
+    /// open (spec §5.1); cancels it once no frame is open.
+    func armPartialFrameTimer() {
+        cancelPartialFrameTimer()
+        guard decoder.hasPartialFrame else { return }
+        partialTimerSeq &+= 1
+        let seq = partialTimerSeq
+        let link = notificationLink
+        partialTimerTask = startTimer(Self.partialFrameTimeout) { session in
+            await session.partialFrameTimedOut(seq, link: link)
+        }
+    }
+
+    func cancelPartialFrameTimer() {
+        partialTimerTask?.cancel()
+        partialTimerTask = nil
+    }
+
+    /// The decoder's `oversizeDropped` counts only frames reaching a closing FEND, so a stalled oversize frame
+    /// discarded here is not counted there.
+    func partialFrameTimedOut(_ seq: UInt64, link: UInt64) {
+        guard seq == partialTimerSeq, partialTimerTask != nil, link == notificationLink else { return }
+        partialTimerTask = nil
+        logger.notice("discarded a partial frame after \(Self.partialFrameTimeout) without bytes")
+        decoder.discardPartialFrame()
+    }
+
+    func clearHeldSignal() {
+        heldRSSI = nil
+        heldSNR = nil
     }
 
     /// While attempt `attempt` is in progress, the stream ending means the link dropped: fail the attempt
@@ -418,18 +519,33 @@ public actor RNodeSession {
         abortAttempt(attempt, NotificationsEnded())
     }
 
-    /// The awaited reply goes to the handshake step; everything else is an event or ignored, and never fails a step.
+    /// The awaited reply goes to the handshake step; everything else is an event or ignored, and never fails a step
+    /// (spec §5.2, §5.4).
     func handleFrame(_ frame: KISSFrame) {
         if offerToWaiter(frame) { return }
         switch frame.command {
+        case RNodeCommand.data:
+            // An empty DATA frame is dropped (spec §5.1). Otherwise the held stats ride with it, then clear.
+            guard !frame.payload.isEmpty else { return }
+            emit(.packet(frame.payload, rssi: heldRSSI, snr: heldSNR))
+            heldRSSI = nil
+            heldSNR = nil
+        case RNodeCommand.statRSSI:
+            if let byte = frame.payload.first { heldRSSI = Int(byte) - Self.rssiOffset }
+        case RNodeCommand.statSNR:
+            // A signed byte in quarter dB (FW/Utilities.h:879-884, PY:884).
+            if let byte = frame.payload.first { heldSNR = Double(Int8(bitPattern: byte)) * 0.25 }
         case RNodeCommand.mcu:
             if let mcu = frame.payload.first { handshakeMCU = mcu }
         case RNodeCommand.statChannel:
             if let stats = Self.channelStats(frame.payload) { emit(.channelStats(stats)) }
         case RNodeCommand.error:
-            // Spec §5.4's reconnect on 01/02 applies only while `.connected` (ruling #25, Task 6). During the
-            // handshake an ERROR is an event only: step 5 decides from the RADIO_STATE echo.
-            if let code = frame.payload.first { emit(.radioError(code: code)) }
+            guard let code = frame.payload.first else { return }
+            emit(.radioError(code: code))
+            if Self.linkEndingErrors.contains(code) { endConfiguredLink("radio error \(code)") }
+        case RNodeCommand.reset:
+            // `C0 55 F8 C0`: the radio rebooted (FW/Utilities.h:830-835).
+            if frame.payload.first == RNodeCommand.resetByte { endConfiguredLink("radio reset") }
         default:
             // A duplicate RADIO_STATE echo (FW/RNode_Firmware.ino:537 or :554, then :929-930), a late echo, or a
             // command this session does not read.
@@ -443,7 +559,7 @@ public actor RNodeSession {
         let b = [UInt8](payload)
         guard b.count == 11 else { return nil }
         func percent(_ i: Int) -> Double { Double(UInt16(b[i]) << 8 | UInt16(b[i + 1])) / 100 }
-        func dBm(_ byte: UInt8) -> Int { Int(byte) - 157 }
+        func dBm(_ byte: UInt8) -> Int { Int(byte) - rssiOffset }
         return RNodeChannelStats(
             airtimeShort: percent(0), airtimeLong: percent(2), channelLoadShort: percent(4),
             channelLoadLong: percent(6), currentRSSI: dBm(b[8]), noiseFloor: dBm(b[9]),
@@ -483,10 +599,27 @@ public actor RNodeSession {
         scheduleReconnect(radio: radio, config: config, epoch: myEpoch)
     }
 
-    func scheduleReconnect(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) {
+    /// Spec §5.4: ERROR 01/02 and RESET end a CONFIGURED link as retryable. Only while `.connected` (ruling #25):
+    /// during the handshake an ERROR is an event only and step 5 decides from the RADIO_STATE echo. The BLE link
+    /// is still up, so it is dropped before the first retry.
+    func endConfiguredLink(_ why: String) {
+        guard connectionState == .connected, let radio = radioID, let config = linkConfig else { return }
+        logger.error("\(why, privacy: .public) while connected, reconnecting")
+        let myEpoch = epoch
+        disconnectWatchTask?.cancel()
+        disconnectWatchTask = nil
+        resetLink()
+        scheduleReconnect(radio: radio, config: config, epoch: myEpoch, droppingLink: true)
+    }
+
+    /// `droppingLink`: the BLE link is still up and is disconnected before the first retry's delay.
+    func scheduleReconnect(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64, droppingLink: Bool = false) {
         setState(.reconnecting(attempt: 1))
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
+            if droppingLink {
+                try? await self?.central.disconnect(radio)
+            }
             await self?.reconnectLoop(radio: radio, config: config, epoch: myEpoch)
         }
     }

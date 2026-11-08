@@ -50,6 +50,7 @@ extension RNodeSession {
         if connectionState != .connecting { setState(.connecting) }
         try await waitForPoweredOn(epoch: myEpoch, attempt: attempt)
         attemptPassedPowerGate = attempt
+        linkConfig = config
         // Subscribe now, so FCB's (asynchronous) registration is done long before the handshake ends; a later
         // subscription could miss an immediate drop.
         let linkEvents = central.events()
