@@ -1,6 +1,6 @@
 import Foundation
 
-/// KISS framing as RNS writes it (PY:712-728, 761-784). The decoder half arrives in Task 2.
+/// KISS framing as RNS writes it (PY:712-728, 761-784).
 public enum KISS {
     public static let fend: UInt8 = 0xC0
     public static let fesc: UInt8 = 0xDB
@@ -48,5 +48,81 @@ public struct KISSFrame: Equatable, Sendable {
     public init(command: UInt8, payload: Data) {
         self.command = command
         self.payload = payload
+    }
+}
+
+/// Streaming KISS decoder. It follows RNS's receive loop (PY:761-784) with two deliberate differences (spec §5.1):
+/// every command's payload is unescaped and returned, and a payload over `maxPayload` is dropped whole.
+/// The decoder has no clock; the session discards a stale partial frame with `discardPartialFrame()`.
+public struct KISSDecoder: Sendable {
+    public static let maxPayload = 508
+
+    private var inFrame = false
+    private var command: UInt8?
+    private var payload = Data()
+    private var escaped = false
+    private var oversize = false
+
+    public private(set) var oversizeDropped = 0
+
+    public init() {}
+
+    /// A frame has started and its command byte has arrived.
+    public var hasPartialFrame: Bool { inFrame && command != nil }
+
+    public mutating func discardPartialFrame() {
+        reset()
+    }
+
+    /// Every frame closed by these bytes, unescaped, in order. Escape state survives across calls.
+    public mutating func feed(_ bytes: Data) -> [KISSFrame] {
+        var frames: [KISSFrame] = []
+        for byte in bytes {
+            if byte == KISS.fend {
+                if inFrame, let command {
+                    if oversize {
+                        oversizeDropped += 1
+                    } else {
+                        frames.append(KISSFrame(command: command, payload: payload))
+                    }
+                    reset()
+                } else {
+                    // Leading FEND, or a FEND straight after a FEND: (re)start a frame.
+                    reset()
+                    inFrame = true
+                }
+                continue
+            }
+            guard inFrame else { continue }  // noise between frames
+            guard command != nil else {
+                command = byte
+                continue
+            }
+            var value = byte
+            if escaped {
+                if value == KISS.tfend { value = KISS.fend }
+                if value == KISS.tfesc { value = KISS.fesc }
+                escaped = false
+            } else if value == KISS.fesc {
+                escaped = true
+                continue
+            }
+            if oversize { continue }
+            if payload.count >= Self.maxPayload {
+                oversize = true
+                payload = Data()
+            } else {
+                payload.append(value)
+            }
+        }
+        return frames
+    }
+
+    private mutating func reset() {
+        inFrame = false
+        command = nil
+        payload = Data()
+        escaped = false
+        oversize = false
     }
 }
