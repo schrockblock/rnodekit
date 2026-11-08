@@ -125,6 +125,7 @@ extension RNodeSession {
         pairingFailures = 0
         setState(.connected)
         emit(.configured(info))
+        markLinkConfigured()
         startDisconnectWatch(radio: radio, config: config, epoch: myEpoch, events: linkEvents)
     }
 

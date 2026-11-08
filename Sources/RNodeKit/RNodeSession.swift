@@ -22,6 +22,8 @@ public actor RNodeSession {
     /// LEAVE (and the radio-off before it on a rejection) is best effort within this.
     static let leaveTimeout: Duration = .seconds(1)
     static let maxBackoff: Duration = .seconds(30)
+    /// A link configured at least this long counts as stable: its loss re-arms the 0 s first retry.
+    static let stableLinkInterval: Duration = maxBackoff
     /// A partial frame that receives no bytes for this long is discarded (spec §5.1; PY:388, 1139).
     static let partialFrameTimeout: Duration = .milliseconds(1250)
     /// Chunks are `min(maximumWriteValueLength(.withoutResponse), maxChunk)`, but at least `minChunk` (spec §5.3).
@@ -102,6 +104,16 @@ public actor RNodeSession {
     var notifyTimerArmed: Bool { activeNotifyTimer != nil }
     /// Tests only: the handshake step still waiting for its replies.
     var awaitingReply: UInt8? { waiter?.step }
+    /// Backoff carried across link losses within one `connect` (controller ruling, T7 fix I1): the delay and
+    /// attempt number the next retry uses. Reset by `connect`, and by the loss of a link that stayed configured
+    /// for `stableLinkInterval`.
+    var nextRetryDelay: Duration = .zero
+    var nextReconnectAttempt = 1
+    /// How long the last configured link of this `connect` has been up, on the injected clock; nil once its loss
+    /// has been handled.
+    var configuredFor: (@Sendable () -> Duration)?
+    /// Tests only: the backoff delay the reconnect loop is sleeping for (its deadline is fixed on the clock).
+    var pendingRetryDelay: Duration?
 
     /// The config of the link being made or held, for ending a configured link as retryable from a frame.
     var linkConfig: RNodeRadioConfig?
@@ -141,6 +153,9 @@ public actor RNodeSession {
         // Before any await: even a connect superseded at once has emitted it.
         setState(.connecting)
         pairingFailures = 0
+        nextRetryDelay = .zero
+        nextReconnectAttempt = 1
+        configuredFor = nil
         await tearDownLink()
         guard myEpoch == epoch else { return }
         radioID = radio
@@ -625,6 +640,12 @@ extension Clock where Duration == Swift.Duration {
     func sleeper(for duration: Duration) -> @Sendable () async throws -> Void {
         let deadline = now.advanced(by: duration)
         return { try await self.sleep(until: deadline, tolerance: nil) }
+    }
+
+    /// Returns how much time has passed on this clock since the call.
+    func elapsedProbe() -> @Sendable () -> Duration {
+        let start = now
+        return { start.duration(to: self.now) }
     }
 }
 

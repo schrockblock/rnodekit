@@ -165,6 +165,8 @@ extension CBMBackedTests {
             let (_, configured) = await collect(events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
             #expect(configured)
             #expect(device.subscribeCount == 2)   // precondition: the first connect already had its pairing failure
+            // A link up for 30 s re-arms the 0 s retry and attempt 1 (fix I1), so the drop starts afresh.
+            await clock.advance(by: .seconds(30))
             device.setNotifyErrors = [insufficientEncryption]
             device.simulateDisconnect()
             let (seen, matched) = await collect(events, timeout: .seconds(10)) {
@@ -173,8 +175,8 @@ extension CBMBackedTests {
             #expect(matched)
             #expect(seen.last == .connection(.reconnecting(attempt: 2)))
             #expect(device.subscribeCount == 3)
-            #expect(await waitForSleep(clock))   // the 1 s backoff
-            await clock.advance(by: .seconds(1))
+            #expect(await sessionWaitUntil { await rig.session.pendingRetryDelay == .seconds(1) })
+            await clock.advance(by: .milliseconds(1001))
             let (_, reconfigured) = await collect(events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
             #expect(reconfigured)
             await rig.session.disconnect()
@@ -320,6 +322,101 @@ extension CBMBackedTests {
             ])
             #expect(rig.rig.connects == 2)
             await rig.session.disconnect()
+        }
+
+        /// Fix M1: as above, but the drop carries pairing removed (CB 14): FCB ends the TX stream with it and the
+        /// attempt ends terminal, never retried.
+        @Test func peerRemovedWhileAwaitingAnEchoIsTerminal() async {
+            let clock = TestClock<Duration>()
+            let device = MockRNodeDevice()
+            device.silentCommands = [RNodeCommand.frequency]
+            let rig = await makeRadio(device, clock: clock)
+            let events = rig.session.events()
+            let connecting = Task { await rig.session.connect(radio: rig.radio.id, config: sidebandConfig) }
+            #expect(await waitForReplyTimer(rig.session, step: RNodeCommand.frequency))
+            rig.device.simulateDisconnect(peerRemovedPairing)
+            let (seen, matched) = await collect(events) { $0.isReconnecting || $0.isTerminal }
+            #expect(matched)
+            #expect(seen.last == pairingRemoved)
+            #expect(rig.connects == 1)
+            await rig.session.disconnect()
+            await connecting.value
+        }
+
+        // MARK: Backoff across link losses (fix I1)
+
+        /// The first loss of a connect retries at once; a link that drops again before it has been up 30 s backs
+        /// off 1 s, then 2 s, and the attempt number keeps counting.
+        @Test func aFlappingLinkBacksOff() async {
+            let clock = TestClock<Duration>()
+            let rig = await makeConnectedRig(clock: clock)
+            #expect(rig.info != nil)
+            rig.device.simulateDisconnect()
+            let (first, configured) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
+            #expect(configured)
+            #expect(first.contains(.connection(.reconnecting(attempt: 1))))
+            await expectBackedOffReconnect(rig, clock: clock, attempt: 2, delay: .seconds(1)) { rig.device.simulateDisconnect() }
+            await expectBackedOffReconnect(rig, clock: clock, attempt: 3, delay: .seconds(2)) { rig.device.simulateDisconnect() }
+            await rig.session.disconnect()
+        }
+
+        /// Up 29.999 s is not stable (1 s backoff); up 30 s is, and the next loss retries at once as attempt 1.
+        @Test func aLinkStableFor30SecondsRetriesAtOnceAgain() async {
+            let clock = TestClock<Duration>()
+            let rig = await makeConnectedRig(clock: clock)
+            #expect(rig.info != nil)
+            rig.device.simulateDisconnect()
+            let (_, configured) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
+            #expect(configured)
+            await clock.advance(by: .milliseconds(29_999))
+            await expectBackedOffReconnect(rig, clock: clock, attempt: 2, delay: .seconds(1)) { rig.device.simulateDisconnect() }
+            await clock.advance(by: .seconds(30))
+            let connects = rig.rig.connects
+            rig.device.simulateDisconnect()
+            let (seen, again) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
+            #expect(again)
+            #expect(seen.compactMap(\.connectionState) == [
+                .reconnecting(attempt: 1), .connecting, .configuring, .connected,
+            ])
+            #expect(rig.rig.connects == connects + 1)
+            await rig.session.disconnect()
+        }
+
+        /// ERROR 01 right after every `.configured`: 0 s, then 1 s, then 2 s.
+        @Test func repeatedInitErrorsBackOff() async {
+            let clock = TestClock<Duration>()
+            let rig = await makeConnectedRig(clock: clock)
+            #expect(rig.info != nil)
+            rig.device.injectError(0x01)
+            let (first, configured) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
+            #expect(configured)
+            #expect(first.contains(.connection(.reconnecting(attempt: 1))))
+            await expectBackedOffReconnect(rig, clock: clock, attempt: 2, delay: .seconds(1)) { rig.device.injectError(0x01) }
+            await expectBackedOffReconnect(rig, clock: clock, attempt: 3, delay: .seconds(2)) { rig.device.injectError(0x01) }
+            await rig.session.disconnect()
+        }
+
+        /// `drop` ends a configured link: `.reconnecting(attempt:)`, no connect until `delay` has passed on the
+        /// TestClock (pinned 1 ms either side; the deadline is fixed before `pendingRetryDelay` is set), then
+        /// configured again.
+        private func expectBackedOffReconnect(_ rig: ConnectedRig, clock: TestClock<Duration>, attempt: Int,
+                                              delay: Duration, drop: () -> Void) async {
+            let log = rig.rig.log
+            let connects = rig.rig.connects
+            drop()
+            let (seen, matched) = await collect(rig.events) { $0.isReconnecting || $0.isTerminal }
+            #expect(matched)
+            #expect(seen.last == .connection(.reconnecting(attempt: attempt)))
+            #expect(await sessionWaitUntil { await rig.session.pendingRetryDelay == delay })
+            await clock.advance(by: delay - .milliseconds(1))
+            let early = await waitUntil(timeout: .milliseconds(300)) {
+                log.value.filter { $0 == "connect" }.count > connects
+            }
+            #expect(!early)
+            await clock.advance(by: .milliseconds(2))
+            let (_, configured) = await collect(rig.events, timeout: .seconds(10)) { $0.isConfigured || $0.isTerminal }
+            #expect(configured)
+            #expect(rig.rig.connects == connects + 1)
         }
 
         // MARK: Reconnect

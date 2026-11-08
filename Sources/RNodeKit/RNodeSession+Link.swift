@@ -159,8 +159,16 @@ extension RNodeSession {
     }
 
     /// `droppingLink`: the BLE link is still up and is disconnected before the first retry.
+    /// Backoff and the attempt number carry over from earlier losses of this `connect` (controller ruling, T7 fix
+    /// I1), so a link that keeps configuring and dropping backs off; only the loss of a link that stayed configured
+    /// for `stableLinkInterval` starts again at a 0 s retry and attempt 1.
     func scheduleReconnect(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64, droppingLink: Bool = false) {
-        setState(.reconnecting(attempt: 1))
+        if let configuredFor, configuredFor() >= Self.stableLinkInterval {
+            nextRetryDelay = .zero
+            nextReconnectAttempt = 1
+        }
+        configuredFor = nil
+        setState(.reconnecting(attempt: nextReconnectAttempt))
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             if droppingLink {
@@ -179,6 +187,12 @@ extension RNodeSession {
         try? await central.disconnect(radio)
     }
 
+    /// A link just configured: from now on, the injected clock measures how long it stays up. No timer, so a test's
+    /// TestClock has no extra pending sleep.
+    func markLinkConfigured() {
+        configuredFor = clock.elapsedProbe()
+    }
+
     /// Retry delays: 0 s first (spec §5.5: the firmware drops the link right after pairing, and the bond now
     /// exists), then 1 s, 2 s, 4 s … capped at `maxBackoff`.
     static func nextDelay(after delay: Duration) -> Duration {
@@ -188,18 +202,27 @@ extension RNodeSession {
     /// Retries on the injected clock until an attempt connects, a terminal cause appears, or connect/disconnect
     /// bumps the epoch. Never scans: attempts retrieve.
     func reconnectLoop(radio: UUID, config: RNodeRadioConfig, epoch myEpoch: UInt64) async {
-        var delay: Duration = .zero
-        var attempt = 1
+        guard myEpoch == epoch else { return }
+        var delay = nextRetryDelay
+        var attempt = nextReconnectAttempt
         while myEpoch == epoch {
             // No sleep at all for the 0 s retry: TestClock suspends even a zero sleep until advanced (ruling #29).
             if delay > .zero {
+                let sleep = clock.sleeper(for: delay)
+                pendingRetryDelay = delay
                 do {
-                    try await clock.sleep(for: delay)
+                    try await sleep()
                 } catch {
+                    pendingRetryDelay = nil
                     return
                 }
                 guard myEpoch == epoch else { return }
+                pendingRetryDelay = nil
             }
+            // This retry is spent: whether it connects or not, the next one (in this loop, or after the next
+            // loss of a link that does not prove stable) waits longer.
+            nextRetryDelay = Self.nextDelay(after: delay)
+            nextReconnectAttempt = attempt + 1
             switch await runAttempt(radio: radio, config: config, epoch: myEpoch) {
             case .connected, .superseded:
                 return
@@ -210,8 +233,8 @@ extension RNodeSession {
                 return
             case .retryable(let reason):
                 logger.error("reconnect attempt \(attempt) failed: \(reason, privacy: .public)")
-                delay = Self.nextDelay(after: delay)
-                attempt += 1
+                delay = nextRetryDelay
+                attempt = nextReconnectAttempt
                 setState(.reconnecting(attempt: attempt))
             }
         }

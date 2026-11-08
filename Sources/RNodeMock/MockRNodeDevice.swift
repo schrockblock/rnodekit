@@ -147,11 +147,6 @@ public final class MockRNodeDevice: @unchecked Sendable {
     public var subscribeCount: Int { delegate.withState { $0.subscribeCount } }
     /// Times the link ended as the radio sees it (CBM's spec `didDisconnect`), whichever side dropped it.
     public var linkDrops: Int { delegate.withState { $0.linkDrops } }
-    /// One-shot: the next successful subscribe drops the link this long afterwards (a post-pairing drop).
-    public var disconnectAfterSubscribe: Duration? {
-        get { delegate.withState { $0.disconnectAfterSubscribe } }
-        set { delegate.withState { $0.disconnectAfterSubscribe = newValue } }
-    }
     /// One-shot: the link drops right after the next detect reply is sent.
     public var disconnectAfterDetect: Bool {
         get { delegate.withState { $0.disconnectAfterDetect } }
@@ -227,7 +222,6 @@ public final class MockRNodeDevice: @unchecked Sendable {
             var setNotifyErrors: [any Error] = []
             var subscribeCount = 0
             var linkDrops = 0
-            var disconnectAfterSubscribe: Duration?
             var disconnectAfterDetect = false
         }
 
@@ -312,20 +306,11 @@ public final class MockRNodeDevice: @unchecked Sendable {
                         didReceiveSetNotifyRequest enabled: Bool,
                         for characteristic: CBMCharacteristicMock) -> Result<Void, any Error> {
             guard enabled, characteristic.uuid.uuidString == RNodeGATT.txUUID.uuidString else { return .success(()) }
-            let (failure, dropAfter) = withState { state -> ((any Error)?, Duration?) in
+            let failure = withState { state -> (any Error)? in
                 state.subscribeCount += 1
-                if !state.setNotifyErrors.isEmpty { return (state.setNotifyErrors.removeFirst(), nil) }
-                let dropAfter = state.disconnectAfterSubscribe
-                state.disconnectAfterSubscribe = nil
-                return (nil, dropAfter)
+                return state.setNotifyErrors.isEmpty ? nil : state.setNotifyErrors.removeFirst()
             }
             if let failure { return .failure(failure) }
-            if let dropAfter {
-                Task { [weak self] in
-                    try? await Task.sleep(for: dropAfter)
-                    self?.disconnect(nil)
-                }
-            }
             return .success(())
         }
 
